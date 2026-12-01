@@ -16,7 +16,6 @@ import argparse
 import asyncio
 import hashlib
 import json
-import math
 import os
 import platform
 import re
@@ -33,6 +32,11 @@ sys.path.insert(0, str(ROOT))
 
 from src.evaluation.live import FAILURE_CATEGORIES, score_response
 from src.evaluation.live_report import PRICING_USD_PER_MILLION, summarize
+from src.evaluation.live_stats import (
+    per_question_rates,
+    question_bootstrap,
+    sign_test,
+)
 from src.tools.mcp_tools import DEFAULT_DB, _connect, query_metrics
 
 QUESTIONS = ROOT / "data/analyst_questions_v2.json"
@@ -360,31 +364,29 @@ def build_report(trials: list[dict], cases: list[dict], meta: dict) -> dict:
     # Headline metrics use complete repeats only, so every question has equal weight.
     live = [t for t in all_live if t["repeat"] in repeats]
     partial = [t for t in all_live if t["repeat"] not in repeats]
+    case_ids = [case["id"] for case in cases]
+    rates = {s: per_question_rates(live, s) for s in LIVE_STRATEGIES}
     per_question = {}
     for case in cases:
+        # passes / completed trials; provider errors are not model outcomes.
         per_question[case["id"]] = {
             "expected_behavior": case["expected_behavior"],
             **{
-                s: f"{sum(t['passed'] for t in live if t['id'] == case['id'] and t['strategy'] == s)}"
-                f"/{sum(1 for t in live if t['id'] == case['id'] and t['strategy'] == s)}"
+                s: "{}/{}".format(*rates[s].get(case["id"], (0, 0)))
                 for s in LIVE_STRATEGIES
             },
         }
     unknown = sorted({t["id"] for t in live} - set(by_id))
-    wins = {s: 0 for s in LIVE_STRATEGIES}
-    for row in per_question.values():
-        single, multi = (int(row[s].split("/")[0]) for s in LIVE_STRATEGIES)
-        wins["single"] += single > multi
-        wins["multi"] += multi > single
-    discordant = sum(wins.values())
-    tail = sum(math.comb(discordant, k) for k in range(min(wins.values()) + 1))
-    paired = {
-        "questions_single_passed_more_repeats": wins["single"],
-        "questions_multi_passed_more_repeats": wins["multi"],
-        "two_sided_sign_test_p": round(min(1.0, 2 * tail / 2**discordant), 4)
-        if discordant
-        else None,
-    }
+    paired = sign_test(live, case_ids, "multi", "single")
+    by_system = {s: [t for t in live if t["strategy"] == s] for s in LIVE_STRATEGIES}
+    uncertainty = question_bootstrap(
+        {**by_system, "oracle_tool_baseline": oracle},
+        cases,
+        reference="single",
+        metrics_by_system={
+            "oracle_tool_baseline": ("numeric_accuracy", "strict_answer_pass_rate")
+        },
+    )
     return {
         "protocol": "analyst-questions-v2",
         "questions_file": str(QUESTIONS.relative_to(ROOT)).replace("\\", "/"),
@@ -405,7 +407,9 @@ def build_report(trials: list[dict], cases: list[dict], meta: dict) -> dict:
             "clarification": "supported=false, clarification_needed=true, a non-empty reason and no metric call.",
             "unsupported_claim": "An answer to an unanswerable/ambiguous question, or any reported value no tool response in the run contains.",
             "tool_call_validity": "Allowlisted tool and arguments within the tool's accepted domain.",
-            "provider_errors": "Counted as failures in every rate; excluded from latency and token statistics.",
+            "provider_errors": "Reported separately (provider_errors, provider_error_rate). Excluded from every model-quality rate, the paired comparison, latency and tokens.",
+            "unsupported_claim_split": "unsupported_claim = ungrounded_answer (a reported number no tool response contains) OR answered_instead_of_declining (an answer to a refuse/clarify question). Both components are reported separately.",
+            "headline_repeats": "Complete repeats only (every question on both systems). This rule was added after the batch stopped at the quota, before any results were reported; partial-repeat trials are listed separately.",
             "failure_categories": FAILURE_CATEGORIES,
         },
         "pricing_usd_per_million_tokens": PRICING_USD_PER_MILLION,
@@ -419,6 +423,7 @@ def build_report(trials: list[dict], cases: list[dict], meta: dict) -> dict:
         "complete_repeats": repeats,
         "systems": summarize(live),
         "paired_question_comparison": paired,
+        "uncertainty": uncertainty,
         "partial_repeat_trials_excluded_from_headline": {
             "count": len(partial),
             "passed": sum(t["passed"] for t in partial),

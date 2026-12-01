@@ -446,9 +446,7 @@ def test_report_records_hash_freeze_commit_and_baseline():
     assert report["complete_repeats"] == [1]
     assert report["partial_repeat_trials_excluded_from_headline"]["count"] == 1
     assert report["systems"]["single"]["trials"] == len(cases)
-    assert report["paired_question_comparison"][
-        "questions_single_passed_more_repeats"
-    ] == len(cases)
+    assert report["paired_question_comparison"]["questions_single_better"] == len(cases)
     assert report["questions_sha256_lf"] == FROZEN_SHA256
     assert report["questions_frozen_in_commit"] == FREEZE_COMMIT
     assert report["baseline"]["oracle_tool_baseline"]["passed"] == 20
