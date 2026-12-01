@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -203,6 +204,7 @@ async def run(args) -> int:
                 flush=True,
             )
             return 3
+        paid_quota = [q for q in row["quota_ids_seen"] if "FreeTier" not in q]
         requests = max(1, row.get("model_responses", 1)) + row["attempts"] - 1
         next_start = trial_started + requests * SECONDS_PER_REQUEST
         record = {
@@ -224,6 +226,12 @@ async def run(args) -> int:
             ),
             flush=True,
         )
+        if paid_quota:
+            # A non-free-tier quota means billed usage; stop for the operator to decide.
+            print(
+                json.dumps({"stopped": "non_free_tier_quota", "quota_ids": paid_quota})
+            )
+            return 4
     return 0
 
 
@@ -232,10 +240,23 @@ def package_versions() -> dict:
     return {"python": platform.python_version(), **{n: version(n) for n in names}}
 
 
+def complete_repeats(trials: list[dict], cases: list[dict]) -> list[int]:
+    """Repeats in which every question ran on every live system."""
+    needed = {(c["id"], s) for c in cases for s in LIVE_STRATEGIES}
+    present: dict[int, set] = {}
+    for t in trials:
+        present.setdefault(t["repeat"], set()).add((t["id"], t["strategy"]))
+    return sorted(r for r, seen in present.items() if needed <= seen)
+
+
 def build_report(trials: list[dict], cases: list[dict], meta: dict) -> dict:
     by_id = {case["id"]: case for case in cases}
     oracle = oracle_trials(cases)
-    live = [t for t in trials if t["strategy"] in LIVE_STRATEGIES]
+    all_live = [t for t in trials if t["strategy"] in LIVE_STRATEGIES]
+    repeats = complete_repeats(all_live, cases)
+    # Headline metrics use complete repeats only, so every question has equal weight.
+    live = [t for t in all_live if t["repeat"] in repeats]
+    partial = [t for t in all_live if t["repeat"] not in repeats]
     per_question = {}
     for case in cases:
         per_question[case["id"]] = {
@@ -247,6 +268,20 @@ def build_report(trials: list[dict], cases: list[dict], meta: dict) -> dict:
             },
         }
     unknown = sorted({t["id"] for t in live} - set(by_id))
+    wins = {s: 0 for s in LIVE_STRATEGIES}
+    for row in per_question.values():
+        single, multi = (int(row[s].split("/")[0]) for s in LIVE_STRATEGIES)
+        wins["single"] += single > multi
+        wins["multi"] += multi > single
+    discordant = sum(wins.values())
+    tail = sum(math.comb(discordant, k) for k in range(min(wins.values()) + 1))
+    paired = {
+        "questions_single_passed_more_repeats": wins["single"],
+        "questions_multi_passed_more_repeats": wins["multi"],
+        "two_sided_sign_test_p": round(min(1.0, 2 * tail / 2**discordant), 4)
+        if discordant
+        else None,
+    }
     return {
         "protocol": "analyst-questions-v2",
         "questions_file": str(QUESTIONS.relative_to(ROOT)).replace("\\", "/"),
@@ -278,7 +313,18 @@ def build_report(trials: list[dict], cases: list[dict], meta: dict) -> dict:
                 "trials": len(oracle),
             }
         },
+        "complete_repeats": repeats,
         "systems": summarize(live),
+        "paired_question_comparison": paired,
+        "partial_repeat_trials_excluded_from_headline": {
+            "count": len(partial),
+            "passed": sum(t["passed"] for t in partial),
+            "by_system": {
+                s: f"{sum(t['passed'] for t in partial if t['strategy'] == s)}"
+                f"/{sum(t['strategy'] == s for t in partial)}"
+                for s in LIVE_STRATEGIES
+            },
+        },
         "per_question_passes": per_question,
         "unknown_trial_ids": unknown,
     }
@@ -311,6 +357,12 @@ def write_chart(summary: dict, path: Path) -> None:
         )
         ax.bar_label(bars, fmt="%.0f%%", fontsize=8, padding=2)
     ax.set_xticks(range(len(metrics)), [label for _, label in metrics], fontsize=9)
+    ax.set_title(
+        f"Gemini 3.5 Flash-Lite, temperature 0, {summary['single']['trials']} trials per system",
+        fontsize=9,
+        loc="right",
+        color="#555555",
+    )
     ax.set_ylim(0, 110)
     ax.set_ylabel("% of trials")
     ax.spines[["top", "right"]].set_visible(False)
@@ -337,6 +389,10 @@ def report(args) -> int:
 
 
 def main() -> int:
+    from dotenv import load_dotenv
+
+    # Environment variables win; --model overrides ANALYST_MODEL from .env.
+    load_dotenv(ROOT / ".env", override=False)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     run_parser = sub.add_parser(

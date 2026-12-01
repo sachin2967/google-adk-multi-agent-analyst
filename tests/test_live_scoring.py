@@ -369,8 +369,21 @@ def test_repeat_consistency():
 
 def test_report_records_hash_freeze_commit_and_baseline():
     cases = load_cases()
-    rows = [dict(trial(cases[0]["id"], True), strategy=s) for s in ("single", "multi")]
-    report = build_report(rows, cases, {"model": "scripted"})
+    rows = [
+        dict(
+            trial(c["id"], s == "single", c["expected_behavior"]), strategy=s, repeat=1
+        )
+        for c in cases
+        for s in ("single", "multi")
+    ]
+    extra = dict(trial(cases[0]["id"], True), strategy="single", repeat=2)
+    report = build_report([*rows, extra], cases, {"model": "scripted"})
+    assert report["complete_repeats"] == [1]
+    assert report["partial_repeat_trials_excluded_from_headline"]["count"] == 1
+    assert report["systems"]["single"]["trials"] == len(cases)
+    assert report["paired_question_comparison"][
+        "questions_single_passed_more_repeats"
+    ] == len(cases)
     assert report["questions_sha256_lf"] == FROZEN_SHA256
     assert report["questions_frozen_in_commit"] == FREEZE_COMMIT
     assert report["baseline"]["oracle_tool_baseline"]["passed"] == 20
@@ -454,3 +467,14 @@ def test_single_agent_trial_offline_captures_tool_responses_and_scores():
     assert set(SEEN_TEMPERATURES) == {0.0}
     score = score_response(case, result, expected_records(case))
     assert score["passed"] and not score["unsupported_claim"]
+
+
+def test_headline_uses_only_repeats_where_every_question_ran_on_both_systems():
+    from scripts.run_live_evaluation import complete_repeats
+
+    cases = [{"id": "a"}, {"id": "b"}]
+    full = [
+        {"id": q, "strategy": s, "repeat": 1} for q in "ab" for s in ("single", "multi")
+    ]
+    partial = [{"id": "a", "strategy": s, "repeat": 2} for s in ("single", "multi")]
+    assert complete_repeats(full + partial, cases) == [1]

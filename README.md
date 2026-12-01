@@ -9,12 +9,13 @@ planner, an MCP-backed executor and a verifier. The executor talks over MCP stdi
 separate Python process that exposes only parameterized, read-only aggregate tools over
 a seeded SQLite fixture. The model never supplies SQL or Python.
 
-> **Scope.** This is a prototype on a **synthetic** database. CI exercises the agent
-> workflow with a scripted model, so **live LLM answer quality has not been measured**.
+> **Scope.** This prototype uses a **synthetic** database. CI exercises the workflow
+> with a scripted model. A separate, pre-registered live evaluation compares a tool
+> baseline, a single agent and the multi-agent workflow on Gemini 3.5 Flash-Lite
+> ([results](#live-evaluation-results)).
 >
 > **Try it locally:** follow the [Quickstart](#quickstart) and inspect the
-> [dashboard preview](docs/images/synthetic-commerce-metrics.png). There is no hosted
-> endpoint or live-model quality result to claim at present.
+> [dashboard preview](docs/images/synthetic-commerce-metrics.png). The demo runs locally.
 
 ![Streamlit commerce metrics grouped by category on the seeded database](docs/images/synthetic-commerce-metrics.png)
 
@@ -42,7 +43,7 @@ a seeded SQLite fixture. The model never supplies SQL or Python.
 | --- | --- | --- |
 | Test suite | Ruff lint and format plus pytest | ADK graph, API validation, metric semantics, parameter rejection, read-only SQLite, MCP stdio round trip, service limits |
 | Tool regression (`scripts/run_benchmark.py`) | 4 of 4 pass | MCP aggregates match independently written SQL on the synthetic fixture |
-| Live LLM answer quality | **Not yet run live** | Provider evaluation is pending |
+| Live LLM evaluation (33 frozen questions, 2 complete repeats) | Single agent 57/66, multi-agent 50/66 | Numeric accuracy against SQL, refusals, clarification, grounding, tool-call validity, latency, tokens, cost ([details](docs/LIVE_EVALUATION.md)) |
 
 The 4 cases are delivered revenue by category, order counts by status, overall average
 review and order counts by state. They validate the data tools, not natural-language
@@ -55,10 +56,8 @@ The [frozen set](data/analyst_questions_v1.json) contains 12 authored
 questions about the seeded synthetic database. Supported cases use separately
 authored SQL to compute the expected result. The deterministic contract receives
 oracle tool arguments and matched SQL on **8 of 8** supported cases.
-The unsupported questions are reserved for live refusal checks.
-
-Single-agent and multi-agent answer quality, latency, and token use are
-**not yet run live**. The offline preflight measures the tool contract.
+The four unsupported questions form the refusal portion of the held-out split.
+The offline preflight measures the tool contract.
 
 ```bash
 python data/create_db.py
@@ -66,6 +65,41 @@ python scripts/evaluate_live.py --split all --max-cases 12
 ```
 
 See the [offline preflight report](evaluation/analyst_preflight.json).
+
+## Live evaluation results
+
+Gemini 3.5 Flash-Lite at temperature 0 answered 33 frozen questions: 20 answerable with
+hand-written SQL ground truth, 7 unanswerable and 6 ambiguous. Each question ran on each
+system per repeat. Scoring is deterministic (no LLM judge). The question set was
+committed with its SHA-256 before any live call.
+
+| Metric (66 trials per system) | Single agent | Planner / executor / verifier |
+| --- | ---: | ---: |
+| Overall pass | **86.4%** (57/66) | 75.8% (50/66) |
+| Numeric accuracy vs SQL (answerable) | **90.0%** (36/40) | 85.0% (34/40) |
+| Correct refusals (unanswerable) | 100% (14/14) | 100% (14/14) |
+| Asked to clarify (ambiguous) | **58.3%** (7/12) | 50.0% (6/12) |
+| Unsupported claims | 7.6% (5/66) | 7.6% (5/66) |
+| Tool-call validity | 91.8% | 91.1% |
+| Latency p50 / p95 | **3.99 s / 6.84 s** | 6.33 s / 8.68 s |
+| Mean tokens per trial | **1,291** | 2,442 |
+| List-price cost per 1,000 questions | **$0.64** | $1.41 |
+
+![Live evaluation: single agent vs multi-agent](docs/images/live-evaluation-results.png)
+
+The multi-agent workflow did not beat the single agent. It cost 1.9x the tokens for
+5 points lower numeric accuracy. The single agent did better on 7 questions and
+multi-agent on 1 (sign test p = 0.07, so directional only). With oracle arguments, the
+deterministic tool baseline matches SQL on 20/20 answerable questions. Neither system
+reported a number missing from its tool output. All unsupported claims were guesses on
+ambiguous questions. The main errors were unmapped state names (for example "Tamil
+Nadu" sent instead of `TN`) and guessing a metric when the question was ambiguous.
+Actual spend was $0 on the free tier.
+
+The free-tier daily quota stopped the run after 151 of 198 trials. Repeats 1 and 2 are
+complete, repeat 3 is partial, and the table uses complete repeats only. See
+[docs/LIVE_EVALUATION.md](docs/LIVE_EVALUATION.md) for the protocol, error analysis
+with examples, and limitations.
 
 ## Architecture
 
@@ -153,6 +187,8 @@ loopback and add TLS, access control and gateway quotas before remote use. See
 | `src/tools/mcp_tools.py` | MCP server and allowlisted metric tools |
 | `src/sandbox/executor.py` | Fixed dataframe operation registry (no code execution) |
 | `src/evaluation/benchmark.py` | Independent-SQL tool regression |
+| `src/evaluation/live.py`, `live_report.py` | Deterministic live scorer and report aggregation |
+| `scripts/run_live_evaluation.py` | Resumable live evaluation runner and offline report builder |
 | `api/` | FastAPI app and request boundary (auth, size limits) |
 | `streamlit_app/` | Dashboard that calls the API |
 | `data/create_db.py` | Seeded synthetic SQLite fixture (500 customers, 50 products, 1,200 orders) |
@@ -163,7 +199,9 @@ loopback and add TLS, access control and gateway quotas before remote use. See
 ## Limitations
 
 - Synthetic data; results say nothing about a real business.
-- No live-model evaluation, so answer quality, latency and cost per question are unknown.
+- The live evaluation uses one model, 33 synthetic questions and two complete repeats,
+  so differences of a few trials are within noise. Cost is a list-price estimate from
+  provider-reported tokens. Concurrency and production-scale performance are unmeasured.
 - The server cannot answer arbitrary SQL questions by design. Extend it with a narrow,
   parameterized tool plus an independent expected-result test, never model-generated SQL.
 - No tenant isolation or per-user quotas; the API key is an operator key, not user identity.
@@ -171,9 +209,9 @@ loopback and add TLS, access control and gateway quotas before remote use. See
 
 ## Roadmap
 
-Run the frozen questions against a configured provider and compare single-agent
-and multi-agent quality, latency, and reported tokens. The question set and
-trace collection are in place.
+Complete repeat 3 after the quota resets. Then normalise state names in the tool and
+add a clarification path to the planner, and evaluate both on a new frozen set, since
+v2 has been seen.
 
 ## License
 
