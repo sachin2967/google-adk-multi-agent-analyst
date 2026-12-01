@@ -18,11 +18,16 @@
 
 See [LIVE_EVALUATION.md](LIVE_EVALUATION.md) for the full protocol, results and error
 analysis. On 33 frozen questions with 2 complete repeats at temperature 0, Gemini 3.5
-Flash-Lite passed 57/66 trials as a single agent and 50/66 as the planner, executor and
-verifier workflow. Numeric accuracy was 90% vs 85%, and both refused 14/14 unanswerable
-requests. Median latency was 3.99 s vs 6.33 s and list-price cost $0.64 vs $1.41 per
-1,000 questions. Actual spend was $0 on the free tier. The gap is directional
-(sign test p = 0.07). Repeat 3 is partial because of the free-tier daily quota.
+Flash-Lite passed 57/66 trials as a single agent and 50/65 as the planner, executor and
+verifier workflow. One further multi-agent trial was an HTTP 503, which is reported
+separately and not counted as a model failure. Answer accuracy against SQL was 90% vs
+85% (difference −5 points, 95% CI over questions −20 to +10), and both systems refused
+14/14 unanswerable requests. The multi-agent workflow used 1.89× the tokens (1.67–2.14)
+and 1.57× the mean latency (1.33–1.83). List-price cost was $0.64 vs $1.43 per 1,000
+questions, and actual spend was $0 on the free tier. The accuracy gap is directional
+only (sign test p = 0.07); the cost gap is clear. Repeat 3 is partial because of the
+free-tier daily quota. `python scripts/run_live_evaluation.py verify` reproduces every
+reported number from the raw trials offline.
 
 ### Earlier v1 pilot (superseded)
 

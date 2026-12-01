@@ -438,7 +438,8 @@ def build_report(trials: list[dict], cases: list[dict], meta: dict) -> dict:
     }
 
 
-def write_chart(summary: dict, path: Path) -> None:
+def write_chart(summary: dict, path: Path, intervals: dict | None = None) -> None:
+    """Bar chart of the headline rates; error bars are question-level 95% CIs."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -452,21 +453,43 @@ def write_chart(summary: dict, path: Path) -> None:
     ]
     labels = {"single": "Single agent", "multi": "Planner / executor / verifier"}
     colors = {"single": "#2a6fdb", "multi": "#e08a1e"}
-    fig, ax = plt.subplots(figsize=(8, 4), dpi=150)
+    fig, ax = plt.subplots(figsize=(8, 4.4), dpi=150)
     width = 0.38
     for offset, strategy in zip((-width / 2, width / 2), LIVE_STRATEGIES):
         values = [(summary[strategy][key] or 0) * 100 for key, _ in metrics]
+        errors = None
+        if intervals:
+            low_high = [
+                (intervals.get(strategy, {}).get(key) or {}).get("ci95")
+                or [value / 100] * 2
+                for (key, _), value in zip(metrics, values)
+            ]
+            errors = [
+                [max(0.0, v - lo * 100) for v, (lo, _) in zip(values, low_high)],
+                [max(0.0, hi * 100 - v) for v, (_, hi) in zip(values, low_high)],
+            ]
         bars = ax.bar(
             [i + offset for i in range(len(metrics))],
             values,
             width,
             label=labels[strategy],
             color=colors[strategy],
+            yerr=errors,
+            capsize=3,
+            error_kw={"elinewidth": 0.8, "ecolor": "#333333"},
         )
-        ax.bar_label(bars, fmt="%.0f%%", fontsize=8, padding=2)
+        ax.bar_label(
+            bars,
+            fmt="%.0f%%",
+            fontsize=8,
+            padding=2,
+            label_type="center",
+            color="white",
+        )
     ax.set_xticks(range(len(metrics)), [label for _, label in metrics], fontsize=9)
     ax.set_title(
-        f"Gemini 3.5 Flash-Lite, temperature 0, {summary['single']['trials']} trials per system",
+        "Gemini 3.5 Flash-Lite, temperature 0, 33 questions x 2 repeats; "
+        "bars: 95% CI resampling questions",
         fontsize=9,
         loc="right",
         color="#555555",
@@ -475,7 +498,11 @@ def write_chart(summary: dict, path: Path) -> None:
     ax.set_ylabel("% of trials")
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(
-        frameon=False, fontsize=9, loc="upper left", bbox_to_anchor=(0, 1.12), ncol=2
+        frameon=False,
+        fontsize=9,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.18),
+        ncol=2,
     )
     fig.tight_layout()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -504,7 +531,7 @@ def report(args) -> int:
         json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
     if result["systems"]:
-        write_chart(result["systems"], args.chart)
+        write_chart(result["systems"], args.chart, result["uncertainty"]["systems"])
     trials = len(read_trials(args.trials))
     print(json.dumps({"output": str(args.output), "live_trials": trials}))
     return 0

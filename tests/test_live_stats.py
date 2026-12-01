@@ -151,3 +151,12 @@ def test_report_includes_intervals_paired_and_per_category_results():
     assert set(uncertainty["paired_vs_reference"]) == {"multi", "oracle_tool_baseline"}
     assert uncertainty["reference_system"] == "single"
     assert report["systems"]["multi"]["provider_errors"] == 1
+
+
+def test_committed_report_is_reproduced_exactly_from_the_raw_trials(capsys):
+    from types import SimpleNamespace
+
+    from scripts.run_live_evaluation import REPORT, verify
+
+    args = SimpleNamespace(trials=TRIALS, meta=META, report=REPORT)
+    assert verify(args) == 0, capsys.readouterr().out

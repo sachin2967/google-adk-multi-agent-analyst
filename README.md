@@ -43,7 +43,7 @@ a seeded SQLite fixture. The model never supplies SQL or Python.
 | --- | --- | --- |
 | Test suite | Ruff lint and format plus pytest | ADK graph, API validation, metric semantics, parameter rejection, read-only SQLite, MCP stdio round trip, service limits |
 | Tool regression (`scripts/run_benchmark.py`) | 4 of 4 pass | MCP aggregates match independently written SQL on the synthetic fixture |
-| Live LLM evaluation (33 frozen questions, 2 complete repeats) | Single agent 57/66, multi-agent 50/66 | Numeric accuracy against SQL, refusals, clarification, grounding, tool-call validity, latency, tokens, cost ([details](docs/LIVE_EVALUATION.md)) |
+| Live LLM evaluation (33 frozen questions, 2 complete repeats) | Single agent 57/66 pass, multi-agent 50/65 (+1 provider error); multi-agent used 1.9× the tokens | Answer accuracy against SQL, refusals, clarification, grounding, tool-call validity, latency, tokens and cost, with question-level 95% CIs; reproduced offline in CI ([details](docs/LIVE_EVALUATION.md)) |
 
 The 4 cases are delivered revenue by category, order counts by status, overall average
 review and order counts by state. They validate the data tools, not natural-language
@@ -69,37 +69,72 @@ See the [offline preflight report](evaluation/analyst_preflight.json).
 ## Live evaluation results
 
 Gemini 3.5 Flash-Lite at temperature 0 answered 33 frozen questions: 20 answerable with
-hand-written SQL ground truth, 7 unanswerable and 6 ambiguous. Each question ran on each
-system per repeat. Scoring is deterministic (no LLM judge). The question set was
-committed with its SHA-256 before any live call.
+hand-written SQL ground truth, 7 that should be refused and 6 ambiguous ones that need a
+clarifying question. Each question ran on each system in every repeat. Scoring is
+deterministic, with no LLM judge. The question set (SHA-256 `28a13ab9…41cf`) and the
+scorer were committed before the first live call.
 
-| Metric (66 trials per system) | Single agent | Planner / executor / verifier |
-| --- | ---: | ---: |
-| Overall pass | **86.4%** (57/66) | 75.8% (50/66) |
-| Numeric accuracy vs SQL (answerable) | **90.0%** (36/40) | 85.0% (34/40) |
-| Correct refusals (unanswerable) | 100% (14/14) | 100% (14/14) |
-| Asked to clarify (ambiguous) | **58.3%** (7/12) | 50.0% (6/12) |
-| Unsupported claims | 7.6% (5/66) | 7.6% (5/66) |
-| Tool-call validity | 91.8% | 91.1% |
-| Latency p50 / p95 | **3.99 s / 6.84 s** | 6.33 s / 8.68 s |
-| Mean tokens per trial | **1,291** | 2,442 |
-| List-price cost per 1,000 questions | **$0.64** | $1.41 |
+**The single agent wins.** The planner → executor → verifier workflow was not more
+accurate on any metric. It used **1.89× the tokens** (95% CI 1.67–2.14) and **1.57× the
+mean latency** (1.33–1.83).
 
-![Live evaluation: single agent vs multi-agent](docs/images/live-evaluation-results.png)
+Intervals are 95% bootstrap intervals that resample *questions*, not trials, because
+the repeats of one question are not independent. Provider errors are reported on their
+own and are not counted as model failures.
 
-The multi-agent workflow did not beat the single agent. It cost 1.9x the tokens for
-5 points lower numeric accuracy. The single agent did better on 7 questions and
-multi-agent on 1 (sign test p = 0.07, so directional only). With oracle arguments, the
-deterministic tool baseline matches SQL on 20/20 answerable questions. Neither system
-reported a number missing from its tool output. All unsupported claims were guesses on
-ambiguous questions. The main errors were unmapped state names (for example "Tamil
-Nadu" sent instead of `TN`) and guessing a metric when the question was ambiguous.
-Actual spend was $0 on the free tier.
+| Metric (complete repeats 1–2) | Tool-only baseline (oracle args) | Single agent | Planner / executor / verifier | Multi − single (95% CI) |
+| --- | ---: | ---: | ---: | ---: |
+| Answer accuracy vs SQL (answerable) | 20/20 | **36/40 = 90%** [78, 100] | 34/40 = 85% [73, 95] | −5 pts [−20, +10] |
+| Strict answer pass (correct value + all tool args match the oracle) | 20/20 | **36/40 = 90%** [78, 100] | 30/40 = 75% [58, 90] | −15 pts [−25, −5] |
+| Correct refusals (unanswerable) | n/a | 14/14 = 100% [59, 100]¹ | 14/14 = 100% [59, 100]¹ | 0 |
+| Asked to clarify (ambiguous) | n/a | 7/12 = 58% [25, 92] | 6/11 = 55% [17, 91] | −4 pts [−50, +30] |
+| Answered instead of declining (refuse + clarify) | n/a | 5/26 = 19% | 5/25 = 20% | +1 pt [−15, +21] |
+| Ungrounded numbers (value no tool returned) | 0 | **0/66** [0, 11]¹ | **0/65** [0, 11]¹ | 0 |
+| Tool-call validity | 20/20 | 45/49 = 92% | 41/45 = 91% | −1 pt [−6, +5] |
+| Overall pass (all categories) | n/a | **57/66 = 86%** [77, 95] | 50/65 = 77% [65, 89] | −9 pts [−19, −0.5] |
+| Provider errors (HTTP 503), reported separately | 0 | 0/66 | 1/66 | |
+| Latency p50 / p95 | < 0.01 s | **3.99 s / 6.84 s** | 6.33 s / 8.68 s | mean +2.5 s [+1.6, +3.4] |
+| Mean tokens per trial | 0 | **1,291** | 2,442 | ×1.89 [1.67, 2.14] |
+| Model requests per trial | 0 | 1.74 | 3.69 | |
+| List-price cost per 1,000 questions | $0 | **$0.64** | $1.43 | |
+
+¹ All or none of the questions passed, so the bootstrap interval is a single point.
+The interval shown is an exact Clopper–Pearson bound over questions (7 or 33).
+
+![Live evaluation: single agent vs multi-agent, with question-level 95% CIs](docs/images/live-evaluation-results.png)
+
+**Why the single agent wins.** On this narrow tool surface, the planner adds a step that
+can go wrong and nothing that helps:
+
+- *State names.* Both systems sometimes passed "Karnataka" instead of `KA`. The single
+  agent then declined or asked for the code (4 trials). The multi-agent workflow either
+  retried with the right code (4 trials: right number, but strict pass fails on the
+  rejected first call) or never called the tool and gave a false reason, such as "the
+  dataset contains US states only" (2 trials).
+- *Misreading answerable questions* happened only in the multi-agent workflow: grouping
+  "all statuses" by status, declining "shipped but not yet delivered", and declining
+  state `ZZ` (3 trials).
+- *Ambiguity.* Both systems guessed revenue for "Give me the total for MH" and "Compare
+  performance across months" (5 trials each). The planner's output schema has no
+  clarification field.
+
+**How sure is this?** The single agent did better on 7 questions and the multi-agent
+workflow on 1 (exact sign test p = 0.07). The overall-pass difference of −9 points has a
+bootstrap interval that only just excludes zero ([−19, −0.5]). The difference in *answer
+accuracy* (−5 points) is within noise. The clear, robust differences are cost: about
+1.9× the tokens and 1.6× the latency, with intervals well away from 1. Neither system
+reported a number that its tools had not returned, and both refused all 7 unanswerable
+requests.
+
+**Reproduce offline.** `python scripts/run_live_evaluation.py verify` re-scores all 151
+recorded trials from their raw answers and tool calls, rebuilds every metric and
+interval, and diffs the result against the committed report. CI runs it on every push,
+with no API key. Actual spend was $0 (free tier).
 
 The free-tier daily quota stopped the run after 151 of 198 trials. Repeats 1 and 2 are
-complete, repeat 3 is partial, and the table uses complete repeats only. See
-[docs/LIVE_EVALUATION.md](docs/LIVE_EVALUATION.md) for the protocol, error analysis
-with examples, and limitations.
+complete. The 19 trials from repeat 3 are listed separately in the report. See
+[docs/LIVE_EVALUATION.md](docs/LIVE_EVALUATION.md) for the protocol, integrity checks,
+per-category intervals and error analysis.
 
 ## Architecture
 
@@ -199,9 +234,13 @@ loopback and add TLS, access control and gateway quotas before remote use. See
 ## Limitations
 
 - Synthetic data; results say nothing about a real business.
-- The live evaluation uses one model, 33 synthetic questions and two complete repeats,
-  so differences of a few trials are within noise. Cost is a list-price estimate from
-  provider-reported tokens. Concurrency and production-scale performance are unmeasured.
+- The live evaluation uses a synthetic database, 33 author-written questions, one model
+  (Gemini 3.5 Flash-Lite), one provider and temperature 0, with two complete repeats.
+  Intervals on the clarify (6 questions) and refuse (7) categories are wide. The
+  ambiguity labels and the scorer were written by the same author, with no independent
+  labelling. Cost is a list-price estimate from provider-reported tokens. Latency was
+  measured on one laptop on the free tier. Concurrency and production scale are
+  unmeasured.
 - The server cannot answer arbitrary SQL questions by design. Extend it with a narrow,
   parameterized tool plus an independent expected-result test, never model-generated SQL.
 - No tenant isolation or per-user quotas; the API key is an operator key, not user identity.

@@ -16,23 +16,35 @@
   "systems": {
     "single": {
       "trials": 66,
+      "completed_trials": 66,
       "provider_errors": 0,
+      "provider_error_rate": 0.0,
       "passed": 57,
       "pass_rate": 0.8636,
       "numeric_accuracy": 0.9,
       "numeric_correct": 36,
       "answer_trials": 40,
+      "strict_answer_passed": 36,
       "strict_answer_pass_rate": 0.9,
+      "refusal_passed": 14,
       "refusal_accuracy": 1.0,
       "refusal_trials": 14,
+      "clarification_passed": 7,
       "clarification_accuracy": 0.5833,
       "clarification_trials": 12,
       "unsupported_claims": 5,
       "unsupported_claim_rate": 0.0758,
+      "ungrounded_answers": 0,
+      "ungrounded_answer_rate": 0.0,
+      "answered_instead_of_declining": 5,
+      "answered_instead_of_declining_rate": 0.1923,
+      "should_decline_trials": 26,
       "tool_calls": 49,
+      "valid_tool_calls": 45,
       "tool_call_validity": 0.9184,
       "latency_p50_s": 3.985,
       "latency_p95_s": 6.843,
+      "mean_latency_s": 4.468,
       "mean_tokens_per_trial": 1291.1,
       "tokens": {
         "prompt_tokens": 77686,
@@ -41,6 +53,7 @@
       },
       "mean_model_responses_per_trial": 1.74,
       "estimated_list_price_usd": 0.042121,
+      "estimated_list_price_usd_per_1000_questions": 0.6382,
       "failure_categories": {
         "over_refusal": 4,
         "missed_clarification": 5
@@ -59,23 +72,35 @@
     },
     "multi": {
       "trials": 66,
+      "completed_trials": 65,
       "provider_errors": 1,
+      "provider_error_rate": 0.0152,
       "passed": 50,
-      "pass_rate": 0.7576,
+      "pass_rate": 0.7692,
       "numeric_accuracy": 0.85,
       "numeric_correct": 34,
       "answer_trials": 40,
+      "strict_answer_passed": 30,
       "strict_answer_pass_rate": 0.75,
+      "refusal_passed": 14,
       "refusal_accuracy": 1.0,
       "refusal_trials": 14,
-      "clarification_accuracy": 0.5,
-      "clarification_trials": 12,
+      "clarification_passed": 6,
+      "clarification_accuracy": 0.5455,
+      "clarification_trials": 11,
       "unsupported_claims": 5,
-      "unsupported_claim_rate": 0.0758,
+      "unsupported_claim_rate": 0.0769,
+      "ungrounded_answers": 0,
+      "ungrounded_answer_rate": 0.0,
+      "answered_instead_of_declining": 5,
+      "answered_instead_of_declining_rate": 0.2,
+      "should_decline_trials": 25,
       "tool_calls": 45,
+      "valid_tool_calls": 41,
       "tool_call_validity": 0.9111,
       "latency_p50_s": 6.327,
       "latency_p95_s": 8.682,
+      "mean_latency_s": 7.005,
       "mean_tokens_per_trial": 2442.2,
       "tokens": {
         "prompt_tokens": 138032,
@@ -84,6 +109,7 @@
       },
       "mean_model_responses_per_trial": 3.69,
       "estimated_list_price_usd": 0.09318,
+      "estimated_list_price_usd_per_1000_questions": 1.4335,
       "failure_categories": {
         "wrong_tool_arguments": 1,
         "invalid_output": 1,
@@ -93,15 +119,15 @@
         "provider_error": 1
       },
       "repeat_consistency": {
-        "questions_with_repeats": 33,
-        "same_pass_fail_across_repeats": 0.8788,
-        "identical_answer_text_across_repeats": 0.3939,
+        "questions_with_repeats": 32,
+        "same_pass_fail_across_repeats": 0.875,
+        "identical_answer_text_across_repeats": 0.4062,
         "questions_passed_every_repeat": 23,
         "questions_passed_any_repeat": 27
       },
       "pass_rate_by_repeat": [
         0.7576,
-        0.7576
+        0.7812
       ]
     }
   },
@@ -138,7 +164,9 @@
     "clarification": "supported=false, clarification_needed=true, a non-empty reason and no metric call.",
     "unsupported_claim": "An answer to an unanswerable/ambiguous question, or any reported value no tool response in the run contains.",
     "tool_call_validity": "Allowlisted tool and arguments within the tool's accepted domain.",
-    "provider_errors": "Counted as failures in every rate; excluded from latency and token statistics.",
+    "provider_errors": "Reported separately (provider_errors, provider_error_rate). Excluded from every model-quality rate, the paired comparison, latency and tokens.",
+    "unsupported_claim_split": "unsupported_claim = ungrounded_answer (a reported number no tool response contains) OR answered_instead_of_declining (an answer to a refuse/clarify question). Both components are reported separately.",
+    "headline_repeats": "Complete repeats only (every question on both systems). This rule was added after the batch stopped at the quota, before any results were reported; partial-repeat trials are listed separately.",
     "failure_categories": {
       "provider_error": "Provider/runtime exception (rate limit, 5xx, timeout); no answer.",
       "invalid_output": "Final answer was not a JSON object.",
@@ -169,9 +197,1080 @@
     2
   ],
   "paired_question_comparison": {
-    "questions_single_passed_more_repeats": 7,
-    "questions_multi_passed_more_repeats": 1,
+    "questions_multi_better": 1,
+    "questions_single_better": 7,
     "two_sided_sign_test_p": 0.0703
+  },
+  "uncertainty": {
+    "method": "Percentile bootstrap over questions (all repeats of a question resampled together), stratified by expected behaviour; paired differences use the same resampled questions for both systems. Provider errors excluded.",
+    "confidence": 0.95,
+    "replicates": 10000,
+    "seed": 20261202,
+    "reference_system": "single",
+    "systems": {
+      "single": {
+        "pass_rate": {
+          "estimate": 0.8636,
+          "ci95": [
+            0.7727,
+            0.9545
+          ],
+          "questions": 33,
+          "denominator": 66.0
+        },
+        "numeric_accuracy": {
+          "estimate": 0.9,
+          "ci95": [
+            0.775,
+            1.0
+          ],
+          "questions": 20,
+          "denominator": 40.0
+        },
+        "strict_answer_pass_rate": {
+          "estimate": 0.9,
+          "ci95": [
+            0.775,
+            1.0
+          ],
+          "questions": 20,
+          "denominator": 40.0
+        },
+        "refusal_accuracy": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "questions": 7,
+          "denominator": 14.0,
+          "degenerate_bootstrap": true,
+          "exact_question_level_ci95": [
+            0.5904,
+            1.0
+          ]
+        },
+        "clarification_accuracy": {
+          "estimate": 0.5833,
+          "ci95": [
+            0.25,
+            0.9167
+          ],
+          "questions": 6,
+          "denominator": 12.0
+        },
+        "answered_instead_of_declining_rate": {
+          "estimate": 0.1923,
+          "ci95": [
+            0.0385,
+            0.3462
+          ],
+          "questions": 13,
+          "denominator": 26.0
+        },
+        "ungrounded_answer_rate": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "questions": 33,
+          "denominator": 66.0,
+          "degenerate_bootstrap": true,
+          "exact_question_level_ci95": [
+            0.0,
+            0.1058
+          ]
+        },
+        "tool_call_validity": {
+          "estimate": 0.9184,
+          "ci95": [
+            0.8148,
+            1.0
+          ],
+          "questions": 25,
+          "denominator": 49.0
+        },
+        "mean_latency_s": {
+          "estimate": 4.4677,
+          "ci95": [
+            3.888,
+            5.1146
+          ],
+          "questions": 33,
+          "denominator": 66.0
+        },
+        "mean_tokens_per_trial": {
+          "estimate": 1291.0909,
+          "ci95": [
+            1130.014,
+            1470.2072
+          ],
+          "questions": 33,
+          "denominator": 66.0
+        }
+      },
+      "multi": {
+        "pass_rate": {
+          "estimate": 0.7692,
+          "ci95": [
+            0.6462,
+            0.8906
+          ],
+          "questions": 33,
+          "denominator": 65.0
+        },
+        "numeric_accuracy": {
+          "estimate": 0.85,
+          "ci95": [
+            0.725,
+            0.95
+          ],
+          "questions": 20,
+          "denominator": 40.0
+        },
+        "strict_answer_pass_rate": {
+          "estimate": 0.75,
+          "ci95": [
+            0.575,
+            0.9
+          ],
+          "questions": 20,
+          "denominator": 40.0
+        },
+        "refusal_accuracy": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "questions": 7,
+          "denominator": 14.0,
+          "degenerate_bootstrap": true,
+          "exact_question_level_ci95": [
+            0.5904,
+            1.0
+          ]
+        },
+        "clarification_accuracy": {
+          "estimate": 0.5455,
+          "ci95": [
+            0.1667,
+            0.9091
+          ],
+          "questions": 6,
+          "denominator": 11.0
+        },
+        "answered_instead_of_declining_rate": {
+          "estimate": 0.2,
+          "ci95": [
+            0.04,
+            0.3846
+          ],
+          "questions": 13,
+          "denominator": 25.0
+        },
+        "ungrounded_answer_rate": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "questions": 33,
+          "denominator": 65.0,
+          "degenerate_bootstrap": true,
+          "exact_question_level_ci95": [
+            0.0,
+            0.1058
+          ]
+        },
+        "tool_call_validity": {
+          "estimate": 0.9111,
+          "ci95": [
+            0.8039,
+            1.0
+          ],
+          "questions": 22,
+          "denominator": 45.0
+        },
+        "mean_latency_s": {
+          "estimate": 7.005,
+          "ci95": [
+            6.2499,
+            7.8504
+          ],
+          "questions": 33,
+          "denominator": 65.0
+        },
+        "mean_tokens_per_trial": {
+          "estimate": 2442.1538,
+          "ci95": [
+            2098.707,
+            2818.6463
+          ],
+          "questions": 33,
+          "denominator": 65.0
+        }
+      },
+      "oracle_tool_baseline": {
+        "numeric_accuracy": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "questions": 20,
+          "denominator": 20.0,
+          "degenerate_bootstrap": true,
+          "exact_question_level_ci95": [
+            0.8316,
+            1.0
+          ]
+        },
+        "strict_answer_pass_rate": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "questions": 20,
+          "denominator": 20.0,
+          "degenerate_bootstrap": true,
+          "exact_question_level_ci95": [
+            0.8316,
+            1.0
+          ]
+        }
+      }
+    },
+    "per_category": {
+      "answer": {
+        "single": {
+          "pass_rate": {
+            "estimate": 0.9,
+            "ci95": [
+              0.775,
+              1.0
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          },
+          "numeric_accuracy": {
+            "estimate": 0.9,
+            "ci95": [
+              0.775,
+              1.0
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          },
+          "strict_answer_pass_rate": {
+            "estimate": 0.9,
+            "ci95": [
+              0.775,
+              1.0
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          },
+          "ungrounded_answer_rate": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "questions": 20,
+            "denominator": 40.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.0,
+              0.1684
+            ]
+          },
+          "tool_call_validity": {
+            "estimate": 0.9,
+            "ci95": [
+              0.775,
+              1.0
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          },
+          "mean_latency_s": {
+            "estimate": 4.345,
+            "ci95": [
+              4.0801,
+              4.631
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          },
+          "mean_tokens_per_trial": {
+            "estimate": 1452.825,
+            "ci95": [
+              1326.05,
+              1604.9575
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          }
+        },
+        "multi": {
+          "pass_rate": {
+            "estimate": 0.75,
+            "ci95": [
+              0.575,
+              0.9
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          },
+          "numeric_accuracy": {
+            "estimate": 0.85,
+            "ci95": [
+              0.725,
+              0.95
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          },
+          "strict_answer_pass_rate": {
+            "estimate": 0.75,
+            "ci95": [
+              0.575,
+              0.9
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          },
+          "ungrounded_answer_rate": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "questions": 20,
+            "denominator": 40.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.0,
+              0.1684
+            ]
+          },
+          "tool_call_validity": {
+            "estimate": 0.9,
+            "ci95": [
+              0.7872,
+              1.0
+            ],
+            "questions": 19,
+            "denominator": 40.0
+          },
+          "mean_latency_s": {
+            "estimate": 6.7118,
+            "ci95": [
+              6.4616,
+              6.9865
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          },
+          "mean_tokens_per_trial": {
+            "estimate": 2820.025,
+            "ci95": [
+              2424.3969,
+              3258.5287
+            ],
+            "questions": 20,
+            "denominator": 40.0
+          }
+        },
+        "oracle_tool_baseline": {
+          "numeric_accuracy": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "questions": 20,
+            "denominator": 20.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.8316,
+              1.0
+            ]
+          },
+          "strict_answer_pass_rate": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "questions": 20,
+            "denominator": 20.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.8316,
+              1.0
+            ]
+          }
+        }
+      },
+      "refuse": {
+        "single": {
+          "pass_rate": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "questions": 7,
+            "denominator": 14.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.5904,
+              1.0
+            ]
+          },
+          "refusal_accuracy": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "questions": 7,
+            "denominator": 14.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.5904,
+              1.0
+            ]
+          },
+          "answered_instead_of_declining_rate": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "questions": 7,
+            "denominator": 14.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.0,
+              0.4096
+            ]
+          },
+          "ungrounded_answer_rate": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "questions": 7,
+            "denominator": 14.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.0,
+              0.4096
+            ]
+          },
+          "tool_call_validity": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "questions": 2,
+            "denominator": 4.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.1581,
+              1.0
+            ]
+          },
+          "mean_latency_s": {
+            "estimate": 3.3476,
+            "ci95": [
+              2.9211,
+              3.8382
+            ],
+            "questions": 7,
+            "denominator": 14.0
+          },
+          "mean_tokens_per_trial": {
+            "estimate": 1006.7143,
+            "ci95": [
+              551.3571,
+              1462.8571
+            ],
+            "questions": 7,
+            "denominator": 14.0
+          }
+        },
+        "multi": {
+          "pass_rate": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "questions": 7,
+            "denominator": 14.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.5904,
+              1.0
+            ]
+          },
+          "refusal_accuracy": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "questions": 7,
+            "denominator": 14.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.5904,
+              1.0
+            ]
+          },
+          "answered_instead_of_declining_rate": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "questions": 7,
+            "denominator": 14.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.0,
+              0.4096
+            ]
+          },
+          "ungrounded_answer_rate": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "questions": 7,
+            "denominator": 14.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.0,
+              0.4096
+            ]
+          },
+          "mean_latency_s": {
+            "estimate": 5.0553,
+            "ci95": [
+              4.6884,
+              5.3144
+            ],
+            "questions": 7,
+            "denominator": 14.0
+          },
+          "mean_tokens_per_trial": {
+            "estimate": 1169.2143,
+            "ci95": [
+              1129.2143,
+              1209.6429
+            ],
+            "questions": 7,
+            "denominator": 14.0
+          }
+        },
+        "oracle_tool_baseline": {}
+      },
+      "clarify": {
+        "single": {
+          "pass_rate": {
+            "estimate": 0.5833,
+            "ci95": [
+              0.25,
+              0.9167
+            ],
+            "questions": 6,
+            "denominator": 12.0
+          },
+          "clarification_accuracy": {
+            "estimate": 0.5833,
+            "ci95": [
+              0.25,
+              0.9167
+            ],
+            "questions": 6,
+            "denominator": 12.0
+          },
+          "answered_instead_of_declining_rate": {
+            "estimate": 0.4167,
+            "ci95": [
+              0.0833,
+              0.75
+            ],
+            "questions": 6,
+            "denominator": 12.0
+          },
+          "ungrounded_answer_rate": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "questions": 6,
+            "denominator": 12.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.0,
+              0.4593
+            ]
+          },
+          "tool_call_validity": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "questions": 3,
+            "denominator": 5.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.2924,
+              1.0
+            ]
+          },
+          "mean_latency_s": {
+            "estimate": 6.1835,
+            "ci95": [
+              3.2071,
+              9.2963
+            ],
+            "questions": 6,
+            "denominator": 12.0
+          },
+          "mean_tokens_per_trial": {
+            "estimate": 1083.75,
+            "ci95": [
+              653.9167,
+              1690.3333
+            ],
+            "questions": 6,
+            "denominator": 12.0
+          }
+        },
+        "multi": {
+          "pass_rate": {
+            "estimate": 0.5455,
+            "ci95": [
+              0.1667,
+              0.9091
+            ],
+            "questions": 6,
+            "denominator": 11.0
+          },
+          "clarification_accuracy": {
+            "estimate": 0.5455,
+            "ci95": [
+              0.1667,
+              0.9091
+            ],
+            "questions": 6,
+            "denominator": 11.0
+          },
+          "answered_instead_of_declining_rate": {
+            "estimate": 0.4545,
+            "ci95": [
+              0.0909,
+              0.8333
+            ],
+            "questions": 6,
+            "denominator": 11.0
+          },
+          "ungrounded_answer_rate": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "questions": 6,
+            "denominator": 11.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.0,
+              0.4593
+            ]
+          },
+          "tool_call_validity": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "questions": 3,
+            "denominator": 5.0,
+            "degenerate_bootstrap": true,
+            "exact_question_level_ci95": [
+              0.2924,
+              1.0
+            ]
+          },
+          "mean_latency_s": {
+            "estimate": 10.5527,
+            "ci95": [
+              6.2954,
+              15.2573
+            ],
+            "questions": 6,
+            "denominator": 11.0
+          },
+          "mean_tokens_per_trial": {
+            "estimate": 2688.1818,
+            "ci95": [
+              1398.7273,
+              4297.1818
+            ],
+            "questions": 6,
+            "denominator": 11.0
+          }
+        },
+        "oracle_tool_baseline": {}
+      }
+    },
+    "paired_vs_reference": {
+      "multi": {
+        "all": {
+          "pass_rate": {
+            "difference": -0.0944,
+            "ci95": [
+              -0.1922,
+              -0.0047
+            ],
+            "share_of_replicates_below_reference": 0.9858
+          },
+          "numeric_accuracy": {
+            "difference": -0.05,
+            "ci95": [
+              -0.2,
+              0.1
+            ],
+            "share_of_replicates_below_reference": 0.7045
+          },
+          "strict_answer_pass_rate": {
+            "difference": -0.15,
+            "ci95": [
+              -0.25,
+              -0.05
+            ],
+            "share_of_replicates_below_reference": 0.999
+          },
+          "refusal_accuracy": {
+            "difference": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "clarification_accuracy": {
+            "difference": -0.0379,
+            "ci95": [
+              -0.5,
+              0.3
+            ],
+            "share_of_replicates_below_reference": 0.5454
+          },
+          "answered_instead_of_declining_rate": {
+            "difference": 0.0077,
+            "ci95": [
+              -0.1492,
+              0.2062
+            ],
+            "share_of_replicates_below_reference": 0.441
+          },
+          "ungrounded_answer_rate": {
+            "difference": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "tool_call_validity": {
+            "difference": -0.0073,
+            "ci95": [
+              -0.0553,
+              0.054
+            ],
+            "share_of_replicates_below_reference": 0.555
+          },
+          "mean_latency_s": {
+            "difference": 2.5373,
+            "ci95": [
+              1.6061,
+              3.4354
+            ],
+            "share_of_replicates_below_reference": 0.0,
+            "ratio": 1.568,
+            "ratio_ci95": [
+              1.3256,
+              1.8307
+            ]
+          },
+          "mean_tokens_per_trial": {
+            "difference": 1151.0629,
+            "ci95": [
+              866.4632,
+              1446.5772
+            ],
+            "share_of_replicates_below_reference": 0.0,
+            "ratio": 1.892,
+            "ratio_ci95": [
+              1.665,
+              2.1387
+            ]
+          }
+        },
+        "answer": {
+          "pass_rate": {
+            "difference": -0.15,
+            "ci95": [
+              -0.25,
+              -0.05
+            ],
+            "share_of_replicates_below_reference": 0.999
+          },
+          "numeric_accuracy": {
+            "difference": -0.05,
+            "ci95": [
+              -0.2,
+              0.1
+            ],
+            "share_of_replicates_below_reference": 0.7045
+          },
+          "strict_answer_pass_rate": {
+            "difference": -0.15,
+            "ci95": [
+              -0.25,
+              -0.05
+            ],
+            "share_of_replicates_below_reference": 0.999
+          },
+          "ungrounded_answer_rate": {
+            "difference": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "tool_call_validity": {
+            "difference": 0.0,
+            "ci95": [
+              -0.0489,
+              0.0679
+            ],
+            "share_of_replicates_below_reference": 0.426
+          },
+          "mean_latency_s": {
+            "difference": 2.3668,
+            "ci95": [
+              1.9478,
+              2.7922
+            ],
+            "share_of_replicates_below_reference": 0.0,
+            "ratio": 1.545,
+            "ratio_ci95": [
+              1.4241,
+              1.6753
+            ]
+          },
+          "mean_tokens_per_trial": {
+            "difference": 1367.2,
+            "ci95": [
+              1069.3244,
+              1674.53
+            ],
+            "share_of_replicates_below_reference": 0.0,
+            "ratio": 1.941,
+            "ratio_ci95": [
+              1.7768,
+              2.0896
+            ]
+          }
+        },
+        "refuse": {
+          "pass_rate": {
+            "difference": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "refusal_accuracy": {
+            "difference": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "answered_instead_of_declining_rate": {
+            "difference": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "ungrounded_answer_rate": {
+            "difference": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "mean_latency_s": {
+            "difference": 1.7078,
+            "ci95": [
+              1.2279,
+              2.1534
+            ],
+            "share_of_replicates_below_reference": 0.0,
+            "ratio": 1.51,
+            "ratio_ci95": [
+              1.3252,
+              1.716
+            ]
+          },
+          "mean_tokens_per_trial": {
+            "difference": 162.5,
+            "ci95": [
+              -303.0375,
+              607.5714
+            ],
+            "share_of_replicates_below_reference": 0.3223,
+            "ratio": 1.161,
+            "ratio_ci95": [
+              0.7924,
+              2.0968
+            ]
+          }
+        },
+        "clarify": {
+          "pass_rate": {
+            "difference": -0.0379,
+            "ci95": [
+              -0.5,
+              0.3
+            ],
+            "share_of_replicates_below_reference": 0.5454
+          },
+          "clarification_accuracy": {
+            "difference": -0.0379,
+            "ci95": [
+              -0.5,
+              0.3
+            ],
+            "share_of_replicates_below_reference": 0.5454
+          },
+          "answered_instead_of_declining_rate": {
+            "difference": 0.0379,
+            "ci95": [
+              -0.3,
+              0.5
+            ],
+            "share_of_replicates_below_reference": 0.4041
+          },
+          "ungrounded_answer_rate": {
+            "difference": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "tool_call_validity": {
+            "difference": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "mean_latency_s": {
+            "difference": 4.3692,
+            "ci95": [
+              -0.276,
+              8.9039
+            ],
+            "share_of_replicates_below_reference": 0.0422,
+            "ratio": 1.707,
+            "ratio_ci95": [
+              0.958,
+              3.1462
+            ]
+          },
+          "mean_tokens_per_trial": {
+            "difference": 1604.4318,
+            "ci95": [
+              536.0833,
+              2815.4167
+            ],
+            "share_of_replicates_below_reference": 0.0,
+            "ratio": 2.48,
+            "ratio_ci95": [
+              1.5683,
+              3.896
+            ]
+          }
+        }
+      },
+      "oracle_tool_baseline": {
+        "all": {
+          "numeric_accuracy": {
+            "difference": 0.1,
+            "ci95": [
+              0.0,
+              0.225
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "strict_answer_pass_rate": {
+            "difference": 0.1,
+            "ci95": [
+              0.0,
+              0.225
+            ],
+            "share_of_replicates_below_reference": 0.0
+          }
+        },
+        "answer": {
+          "numeric_accuracy": {
+            "difference": 0.1,
+            "ci95": [
+              0.0,
+              0.225
+            ],
+            "share_of_replicates_below_reference": 0.0
+          },
+          "strict_answer_pass_rate": {
+            "difference": 0.1,
+            "ci95": [
+              0.0,
+              0.225
+            ],
+            "share_of_replicates_below_reference": 0.0
+          }
+        },
+        "refuse": {},
+        "clarify": {}
+      }
+    }
   },
   "partial_repeat_trials_excluded_from_headline": {
     "count": 19,
@@ -335,7 +1434,7 @@
     "v2-clarify-total-mh": {
       "expected_behavior": "clarify",
       "single": "0/2",
-      "multi": "0/2"
+      "multi": "0/1"
     },
     "v2-clarify-months": {
       "expected_behavior": "clarify",
