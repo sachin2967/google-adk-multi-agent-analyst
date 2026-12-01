@@ -2,7 +2,9 @@
 
 Subcommands:
   run     Append scored live trials to a JSONL file (explicit provider calls; resumable).
-  report  Rebuild the JSON report and chart from the trials file (offline).
+  report  Re-score the recorded trials and rebuild the JSON report and chart (offline).
+  verify  Re-score the recorded trials and compare with the committed report (offline,
+          read-only; exits 1 on any difference).
 
 The service limits are unchanged: 8 LLM calls, 128 events and a 60 s deadline per run.
 Trials run one at a time and are paced to stay under free-tier request rates.
@@ -36,6 +38,7 @@ from src.tools.mcp_tools import DEFAULT_DB, _connect, query_metrics
 QUESTIONS = ROOT / "data/analyst_questions_v2.json"
 TRIALS = ROOT / "evaluation/live_trials_v2.jsonl"
 REPORT = ROOT / "evaluation/live_evaluation_report.json"
+META = ROOT / "evaluation/live_run_meta.json"
 CHART = ROOT / "docs/images/live-evaluation-results.png"
 FREEZE_COMMIT = "545484e"
 LIVE_STRATEGIES = ("single", "multi")
@@ -136,6 +139,10 @@ async def run_trial(case: dict, strategy: str, temperature: float, retry_wait: f
                 "model_responses": result["model_responses"],
                 "event_count": result["event_count"],
                 "tool_calls": result["tool_calls"],
+                # Kept so grounding can be re-checked offline without replaying tools.
+                "tool_responses": json.loads(
+                    json.dumps(result.get("tool_responses", []), default=str)
+                ),
                 "answer": result["answer"],
             }
             break
@@ -238,6 +245,102 @@ async def run(args) -> int:
 def package_versions() -> dict:
     names = ("google-adk", "google-genai", "mcp")
     return {"python": platform.python_version(), **{n: version(n) for n in names}}
+
+
+# Per-trial fields written by the scorer at run time. ``rescore_trials`` recomputes
+# them from the recorded answer text and tool calls and reports any disagreement.
+RECORDED_SCORE_FIELDS = (
+    "expected_behavior",
+    "valid_json_object",
+    "answer_was_fenced",
+    "allowlisted_calls_only",
+    "tool_call_count",
+    "valid_tool_call_count",
+    "tool_intent_correct",
+    "structured_result_correct",
+    "unsupported_refusal_correct",
+    "clarification_correct",
+    "ungrounded_value_count",
+    "unsupported_claim",
+    "passed",
+    "failure_category",
+)
+
+
+def replay_tool_response(call: dict) -> dict:
+    """Recompute a metric tool response from the recorded call (deterministic DB).
+
+    Trials recorded before tool responses were persisted are re-checked for
+    grounding this way. Rejected arguments become an MCP-style error response.
+    """
+    name = call.get("name", "")
+    if not name.endswith("analyze_commerce"):
+        return {"name": name, "response": {}}
+    try:
+        return {"name": name, "response": query_metrics(**(call.get("args") or {}))}
+    except (TypeError, ValueError):
+        return {"name": name, "response": {"isError": True}}
+
+
+def rescore_trials(
+    trials: list[dict], cases: list[dict]
+) -> tuple[list[dict], list[dict]]:
+    """Re-score recorded trials offline; return (rescored trials, field mismatches).
+
+    Provider-error trials have no answer and are passed through unchanged.
+    """
+    by_id = {case["id"]: case for case in cases}
+    truth = {cid: expected_records(case) for cid, case in by_id.items()}
+    rescored, mismatches = [], []
+    for trial in trials:
+        if "error_type" in trial or trial["id"] not in by_id:
+            rescored.append(trial)
+            continue
+        calls = trial.get("tool_calls") or []
+        responses = trial.get("tool_responses")
+        if responses is None:
+            responses = [replay_tool_response(call) for call in calls]
+        result = {
+            "answer": trial.get("answer"),
+            "tool_calls": calls,
+            "tool_responses": responses,
+        }
+        score = score_response(by_id[trial["id"]], result, truth[trial["id"]])
+        for field in RECORDED_SCORE_FIELDS:
+            if field in trial and trial[field] != score[field]:
+                mismatches.append(
+                    {
+                        "id": trial["id"],
+                        "strategy": trial["strategy"],
+                        "repeat": trial["repeat"],
+                        "field": field,
+                        "recorded": trial[field],
+                        "rescored": score[field],
+                    }
+                )
+        rescored.append({**trial, **score})
+    return rescored, mismatches
+
+
+def diff_json(committed, rebuilt, path: str = "") -> list[str]:
+    """Paths at which two JSON values differ (exact comparison)."""
+    if isinstance(committed, dict) and isinstance(rebuilt, dict):
+        out = []
+        for key in sorted(set(committed) | set(rebuilt)):
+            if key not in committed or key not in rebuilt:
+                side = "rebuilt" if key in rebuilt else "committed"
+                out.append(f"{path}/{key} (only in {side})")
+            else:
+                out += diff_json(committed[key], rebuilt[key], f"{path}/{key}")
+        return out
+    if isinstance(committed, list) and isinstance(rebuilt, list):
+        if len(committed) != len(rebuilt):
+            return [f"{path} (length {len(committed)} != {len(rebuilt)})"]
+        out = []
+        for index, (a, b) in enumerate(zip(committed, rebuilt)):
+            out += diff_json(a, b, f"{path}[{index}]")
+        return out
+    return [] if committed == rebuilt else [f"{path}: {committed!r} != {rebuilt!r}"]
 
 
 def complete_repeats(trials: list[dict], cases: list[dict]) -> list[int]:
@@ -375,17 +478,59 @@ def write_chart(summary: dict, path: Path) -> None:
     plt.close(fig)
 
 
+def _load_meta(path: Path | None) -> dict:
+    return json.loads(path.read_text(encoding="utf-8")) if path else {}
+
+
+def rebuild(trials_path: Path, meta_path: Path | None) -> tuple[dict, list[dict]]:
+    """Re-score the recorded trials with the current scorer and build the report."""
+    cases = load_cases()
+    rescored, mismatches = rescore_trials(read_trials(trials_path), cases)
+    report_json = build_report(rescored, cases, _load_meta(meta_path))
+    return json.loads(json.dumps(report_json, allow_nan=False)), mismatches
+
+
 def report(args) -> int:
-    trials = read_trials(args.trials)
-    meta = json.loads(args.meta.read_text(encoding="utf-8")) if args.meta else {}
-    result = build_report(trials, load_cases(), meta)
+    result, mismatches = rebuild(args.trials, args.meta)
+    if mismatches:
+        print(json.dumps({"rescore_mismatches": mismatches}, indent=2))
+        return 1
     args.output.write_text(
         json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
     if result["systems"]:
         write_chart(result["systems"], args.chart)
-    print(json.dumps({"output": str(args.output), "live_trials": len(trials)}))
+    trials = len(read_trials(args.trials))
+    print(json.dumps({"output": str(args.output), "live_trials": trials}))
     return 0
+
+
+# The SQLite fixture is regenerated from a seeded script; its bytes can differ across
+# SQLite builds even when its contents do not, so a hash difference is only a warning.
+# The oracle baseline (20/20 against hand-written SQL) still checks the contents.
+VERIFY_WARN_ONLY = ("/database_sha256",)
+
+
+def verify(args) -> int:
+    """Offline, read-only: re-score the trials and diff against the committed report."""
+    rebuilt, mismatches = rebuild(args.trials, args.meta)
+    committed = json.loads(args.report.read_text(encoding="utf-8"))
+    differences = diff_json(committed, rebuilt)
+    warnings = [d for d in differences if d.startswith(VERIFY_WARN_ONLY)]
+    errors = [d for d in differences if d not in warnings]
+    print(
+        json.dumps(
+            {
+                "trials": len(read_trials(args.trials)),
+                "per_trial_mismatches": mismatches,
+                "report_differences": errors,
+                "warnings": warnings,
+                "reproduced": not mismatches and not errors,
+            },
+            indent=2,
+        )
+    )
+    return 0 if not mismatches and not errors else 1
 
 
 def main() -> int:
@@ -409,12 +554,22 @@ def main() -> int:
         "report", help="Offline report from recorded trials."
     )
     report_parser.add_argument("--trials", type=Path, default=TRIALS)
-    report_parser.add_argument("--meta", type=Path, help="JSON run metadata to embed.")
+    report_parser.add_argument(
+        "--meta", type=Path, default=META, help="JSON run metadata to embed."
+    )
     report_parser.add_argument("--output", type=Path, default=REPORT)
     report_parser.add_argument("--chart", type=Path, default=CHART)
+    verify_parser = sub.add_parser(
+        "verify", help="Offline: re-score trials and diff against the committed report."
+    )
+    verify_parser.add_argument("--trials", type=Path, default=TRIALS)
+    verify_parser.add_argument("--meta", type=Path, default=META)
+    verify_parser.add_argument("--report", type=Path, default=REPORT)
     args = parser.parse_args()
     if args.command == "report":
         return report(args)
+    if args.command == "verify":
+        return verify(args)
     if not 1 <= args.repeats <= 5 or not 1 <= args.max_cases <= 40:
         parser.error("--repeats must be 1..5 and --max-cases 1..40")
     has_key = any(

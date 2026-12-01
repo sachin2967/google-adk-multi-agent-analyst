@@ -543,3 +543,99 @@ def test_headline_uses_only_repeats_where_every_question_ran_on_both_systems():
     ]
     partial = [{"id": "a", "strategy": s, "repeat": 2} for s in ("single", "multi")]
     assert complete_repeats(full + partial, cases) == [1]
+
+
+# --- offline rescoring and verification --------------------------------------------
+
+
+def test_rescoring_committed_trials_reproduces_every_recorded_score():
+    from scripts.run_live_evaluation import TRIALS, read_trials, rescore_trials
+
+    trials = read_trials(TRIALS)
+    rescored, mismatches = rescore_trials(trials, load_cases())
+    assert len(trials) == 151 and len(rescored) == 151
+    assert mismatches == []
+
+
+def test_rescoring_flags_a_recorded_score_that_disagrees_with_the_scorer():
+    from scripts.run_live_evaluation import TRIALS, read_trials, rescore_trials
+
+    tampered = read_trials(TRIALS)[:1]
+    tampered[0] = {**tampered[0], "passed": not tampered[0]["passed"]}
+    _, mismatches = rescore_trials(tampered, load_cases())
+    assert [m["field"] for m in mismatches] == ["passed"]
+
+
+def test_rescoring_replays_tool_calls_to_check_grounding():
+    from scripts.run_live_evaluation import rescore_trials
+
+    invented = {
+        "id": "dev-orders",
+        "strategy": "single",
+        "repeat": 1,
+        "answer": answer(
+            supported=True, metric="orders", group_by="none", records=[{"value": 7}]
+        ),
+        "tool_calls": [CALL],
+    }
+    rejected = {
+        **invented,
+        "tool_calls": [
+            {"name": CALL["name"], "args": {"metric": "orders", "state": "x"}}
+        ],
+    }
+    (grounded_check,), _ = rescore_trials([invented], load_cases())
+    assert grounded_check["ungrounded_answer"] and not grounded_check["passed"]
+    (error_check,), _ = rescore_trials([rejected], load_cases())
+    assert error_check["ungrounded_value_count"] == 1  # an error response has no data
+
+
+def test_rescoring_passes_provider_errors_through_unchanged():
+    from scripts.run_live_evaluation import rescore_trials
+
+    error = {"id": "dev-orders", "strategy": "multi", "repeat": 1, "passed": False}
+    error["error_type"] = "ServerError"
+    assert rescore_trials([error], load_cases()) == ([error], [])
+
+
+def test_verify_detects_a_report_that_differs_from_the_trials(tmp_path, capsys):
+    from types import SimpleNamespace
+
+    from scripts.run_live_evaluation import META, TRIALS, rebuild, verify
+
+    rebuilt, _ = rebuild(TRIALS, META)
+    good = tmp_path / "report.json"
+    good.write_text(json.dumps(rebuilt), encoding="utf-8")
+    args = SimpleNamespace(trials=TRIALS, meta=META, report=good)
+    assert verify(args) == 0
+    rebuilt["systems"]["single"]["passed"] += 1
+    good.write_text(json.dumps(rebuilt), encoding="utf-8")
+    assert verify(args) == 1
+    assert "/systems/single/passed" in capsys.readouterr().out
+
+
+def test_run_trial_persists_tool_responses(monkeypatch):
+    import scripts.evaluate_live
+    from scripts.run_live_evaluation import run_trial
+
+    case = next(c for c in load_cases() if c["id"] == "dev-orders")
+    response = {"name": CALL["name"], "response": mcp_response(PAYLOAD)}
+
+    async def fake_live_case(question, strategy, temperature=None):
+        return {
+            "answer": answer(
+                supported=True,
+                metric="orders",
+                group_by="none",
+                records=[{"value": 1200}],
+            ),
+            "tool_calls": [CALL],
+            "tool_responses": [response],
+            "reported_token_usage": {},
+            "model_responses": 2,
+            "event_count": 3,
+        }
+
+    monkeypatch.setattr(scripts.evaluate_live, "live_case", fake_live_case)
+    row = asyncio.run(run_trial(case, "single", 0.0, retry_wait=0))
+    assert row["tool_responses"] == [response] and row["passed"]
