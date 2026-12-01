@@ -36,7 +36,9 @@ async def _run_agent(
     adk_app = app if app is not None else build_app()
     answers: list[str] = []
     calls: list[dict] = []
+    responses: list[dict] = []
     count = 0
+    model_responses = 0
     usage = {"prompt_tokens": 0, "candidate_tokens": 0, "thinking_tokens": 0}
     async with InMemoryRunner(app=adk_app) as runner:
         session = await runner.session_service.create_session(
@@ -56,6 +58,7 @@ async def _run_agent(
             if count > MAX_EVENTS:
                 raise AnalysisOutputError("Agent event budget exceeded.")
             metadata = getattr(event, "usage_metadata", None)
+            model_responses += metadata is not None
             for key, attribute in (
                 ("prompt_tokens", "prompt_token_count"),
                 ("candidate_tokens", "candidates_token_count"),
@@ -67,6 +70,11 @@ async def _run_agent(
                     call = getattr(part, "function_call", None)
                     if call:
                         calls.append({"name": call.name, "args": dict(call.args or {})})
+                    response = getattr(part, "function_response", None)
+                    if response:
+                        responses.append(
+                            {"name": response.name, "response": response.response}
+                        )
             if (
                 event.author == final_author
                 and event.is_final_response()
@@ -85,6 +93,9 @@ async def _run_agent(
     result = {"answer": answer, "event_count": count, "reported_token_usage": usage}
     if capture_trace:
         result["tool_calls"] = calls
+        result["tool_responses"] = responses
+        # Events carrying usage metadata approximate the number of model responses.
+        result["model_responses"] = model_responses
     return result
 
 

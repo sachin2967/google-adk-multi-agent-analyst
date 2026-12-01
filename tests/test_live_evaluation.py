@@ -42,6 +42,37 @@ def test_correct_number_with_wrong_filters_is_not_correct():
     assert not score["passed"]
 
 
+@pytest.mark.parametrize(
+    ("group_by", "expected_pass"), [("none", True), ("status", False)]
+)
+def test_implicit_revenue_status_matches_delivered_only_when_defaulted(
+    group_by, expected_pass
+):
+    case = {"args": {"metric": "revenue", "group_by": group_by}}
+    records = [{"value": 12.5}]
+    result = {
+        "answer": json.dumps(
+            {
+                "supported": True,
+                "metric": "revenue",
+                "group_by": group_by,
+                "records": records,
+            }
+        ),
+        "tool_calls": [
+            {
+                "name": "commerce_analyze_commerce",
+                "args": {
+                    "metric": "revenue",
+                    "group_by": group_by,
+                    "order_status": "delivered",
+                },
+            }
+        ],
+    }
+    assert score_response(case, result, records)["passed"] is expected_pass
+
+
 def test_order_counts_require_exact_values():
     assert not records_equal([{"value": 12.001}], [{"value": 12}])
 
