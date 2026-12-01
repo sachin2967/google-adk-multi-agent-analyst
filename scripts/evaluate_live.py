@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +27,7 @@ def load_cases():
 def expected_records(case):
     if case["sql"] is None:
         return None
-    with _connect(DEFAULT_DB) as connection:
+    with closing(_connect(DEFAULT_DB)) as connection:
         connection.row_factory = sqlite3.Row
         return [dict(row) for row in connection.execute(case["sql"]).fetchall()]
 

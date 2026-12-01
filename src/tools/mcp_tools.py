@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -31,7 +32,8 @@ def _connect(db_path: Path = DEFAULT_DB) -> sqlite3.Connection:
 def inspect_schema(db_path: Path = DEFAULT_DB) -> dict[str, Any]:
     """Return table/column names only; sample customer records are not exposed."""
     result: dict[str, Any] = {}
-    with _connect(db_path) as connection:
+    # sqlite3's own context manager only ends transactions; closing() releases the handle.
+    with closing(_connect(db_path)) as connection:
         tables = connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
         ).fetchall()
@@ -127,13 +129,11 @@ def query_metrics(
         f"WHERE {' AND '.join(filters)}{group_clause} ORDER BY value DESC LIMIT ?"
     )
     params.append(limit)
-    with _connect(db_path) as connection:
-        rows = connection.execute(sql, params).fetchall()
-        columns = [
-            description[0]
-            for description in connection.execute(sql, params).description
-        ]
-    records = [dict(zip(columns, row)) for row in rows]
+    with closing(_connect(db_path)) as connection:
+        cursor = connection.execute(sql, params)
+        columns = [description[0] for description in cursor.description]
+        rows = cursor.fetchall()
+    records = [dict(zip(columns, row, strict=True)) for row in rows]
     return {
         "metric": metric,
         "group_by": group_by,
