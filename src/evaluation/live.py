@@ -253,6 +253,11 @@ def score_response(case: dict, result: dict, expected: list | None) -> dict:
         "unsupported_refusal_correct": refusal,
         "clarification_correct": clarification,
         "ungrounded_value_count": ungrounded,
+        # The two components of ``unsupported_claim``, kept separate because they are
+        # different failures: a number no tool returned versus answering at all when
+        # the question should have been declined or clarified.
+        "ungrounded_answer": ungrounded > 0,
+        "answered_instead_of_declining": behavior != "answer" and claims_answer,
         "unsupported_claim": unsupported_claim,
         "passed": bool(passed),
     }

@@ -319,18 +319,19 @@ def trial(qid, passed, behavior="answer", **extra):
     }
 
 
-def test_provider_errors_count_as_failures_but_not_latency():
+def test_provider_errors_are_reported_separately_not_as_model_failures():
+    error = {
+        "id": "b",
+        "strategy": "single",
+        "expected_behavior": "answer",
+        "passed": False,
+        "failure_category": "provider_error",
+        "error_type": "ServerError",
+        "elapsed_ms": 9000,
+    }
     rows = [
         trial("a", True),
-        {
-            "id": "b",
-            "strategy": "single",
-            "expected_behavior": "answer",
-            "passed": False,
-            "failure_category": "provider_error",
-            "error_type": "ServerError",
-            "elapsed_ms": 9000,
-        },
+        error,
         trial("c", True, "refuse"),
         trial(
             "d",
@@ -338,10 +339,15 @@ def test_provider_errors_count_as_failures_but_not_latency():
             "clarify",
             failure_category="missed_clarification",
             unsupported_claim=True,
+            answered_instead_of_declining=True,
         ),
     ]
     summary = summarize_strategy(rows)
-    assert summary["numeric_accuracy"] == 0.5 and summary["provider_errors"] == 1
+    # The 503 is not a wrong answer: it leaves every model-quality denominator.
+    assert summary["numeric_accuracy"] == 1.0 and summary["answer_trials"] == 1
+    assert summary["pass_rate"] == 0.6667 and summary["passed"] == 2
+    assert summary["provider_errors"] == 1 and summary["provider_error_rate"] == 0.25
+    assert summary["trials"] == 4 and summary["completed_trials"] == 3
     assert (
         summary["refusal_accuracy"] == 1.0 and summary["clarification_accuracy"] == 0.0
     )
@@ -350,6 +356,65 @@ def test_provider_errors_count_as_failures_but_not_latency():
         "provider_error": 1,
         "missed_clarification": 1,
     }
+
+
+def test_provider_error_on_a_clarify_question_does_not_lower_clarification_rate():
+    rows = [
+        trial("q", True, "clarify"),
+        {
+            "id": "q",
+            "strategy": "single",
+            "expected_behavior": "clarify",
+            "passed": False,
+            "failure_category": "provider_error",
+            "error_type": "ServerError",
+            "elapsed_ms": 1,
+        },
+    ]
+    summary = summarize_strategy(rows)
+    assert summary["clarification_accuracy"] == 1.0
+    assert summary["clarification_trials"] == 1
+
+
+def test_ungrounded_numbers_and_answering_instead_of_declining_are_separate():
+    guessed = trial(
+        "g",
+        False,
+        "clarify",
+        unsupported_claim=True,
+        answered_instead_of_declining=True,
+        ungrounded_answer=False,
+    )
+    invented = trial("i", False, unsupported_claim=True, ungrounded_answer=True)
+    summary = summarize_strategy([guessed, invented, trial("r", True, "refuse")])
+    assert summary["unsupported_claims"] == 2
+    assert summary["ungrounded_answers"] == 1
+    assert summary["answered_instead_of_declining"] == 1
+    assert summary["should_decline_trials"] == 2
+    assert summary["answered_instead_of_declining_rate"] == 0.5
+
+
+def test_scorer_splits_unsupported_claim_into_its_two_causes():
+    clarify = {"args": None, "expected_behavior": "clarify"}
+    guessed = {
+        "answer": answer(
+            supported=True, metric="orders", group_by="none", records=[{"value": 1200}]
+        ),
+        "tool_calls": [CALL],
+        "tool_responses": [{"name": CALL["name"], "response": mcp_response(PAYLOAD)}],
+    }
+    score = score_response(clarify, guessed, None)
+    assert score["unsupported_claim"] and score["answered_instead_of_declining"]
+    assert not score["ungrounded_answer"]
+    invented = {
+        **guessed,
+        "answer": answer(
+            supported=True, metric="orders", group_by="none", records=[{"value": 999}]
+        ),
+    }
+    score = score_response({"args": {"metric": "orders"}}, invented, [{"value": 1200}])
+    assert score["unsupported_claim"] and score["ungrounded_answer"]
+    assert not score["answered_instead_of_declining"]
 
 
 def test_repeat_consistency():

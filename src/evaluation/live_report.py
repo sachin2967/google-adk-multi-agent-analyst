@@ -32,12 +32,18 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 
 def summarize_strategy(trials: list[dict]) -> dict:
-    """Summarize one system. Provider errors count as failures in every accuracy rate."""
+    """Summarize one system.
+
+    Provider errors (rate limits, 5xx, timeouts) say nothing about the model's
+    behaviour, so every model-quality rate uses only trials that returned an answer.
+    Provider errors are reported separately as ``provider_errors`` and
+    ``provider_error_rate``, and are also excluded from latency and token statistics.
+    """
+    completed = [t for t in trials if "error_type" not in t]
     by_behavior = defaultdict(list)
-    for trial in trials:
+    for trial in completed:
         by_behavior[trial["expected_behavior"]].append(trial)
     answer, refuse, clarify = (by_behavior[k] for k in ("answer", "refuse", "clarify"))
-    completed = [t for t in trials if "error_type" not in t]
     latencies = [t["elapsed_ms"] / 1000 for t in completed]
     usages = [
         t["reported_token_usage"] for t in completed if "reported_token_usage" in t
@@ -47,11 +53,20 @@ def summarize_strategy(trials: list[dict]) -> dict:
         totals.update(usage)
     calls = sum(t.get("tool_call_count", 0) for t in completed)
     valid_calls = sum(t.get("valid_tool_call_count", 0) for t in completed)
+    passed = sum(t["passed"] for t in completed)
+    unsupported = sum(bool(t.get("unsupported_claim")) for t in completed)
+    ungrounded = sum(bool(t.get("ungrounded_answer")) for t in completed)
+    should_decline = refuse + clarify
+    answered_instead = sum(
+        bool(t.get("answered_instead_of_declining")) for t in should_decline
+    )
     return {
         "trials": len(trials),
+        "completed_trials": len(completed),
         "provider_errors": len(trials) - len(completed),
-        "passed": sum(t["passed"] for t in trials),
-        "pass_rate": _rate(sum(t["passed"] for t in trials), len(trials)),
+        "provider_error_rate": _rate(len(trials) - len(completed), len(trials)),
+        "passed": passed,
+        "pass_rate": _rate(passed, len(completed)),
         "numeric_accuracy": _rate(
             sum(bool(t.get("structured_result_correct")) for t in answer), len(answer)
         ),
@@ -59,21 +74,33 @@ def summarize_strategy(trials: list[dict]) -> dict:
             bool(t.get("structured_result_correct")) for t in answer
         ),
         "answer_trials": len(answer),
+        "strict_answer_passed": sum(t["passed"] for t in answer),
         "strict_answer_pass_rate": _rate(sum(t["passed"] for t in answer), len(answer)),
+        "refusal_passed": sum(t["passed"] for t in refuse),
         "refusal_accuracy": _rate(sum(t["passed"] for t in refuse), len(refuse)),
         "refusal_trials": len(refuse),
+        "clarification_passed": sum(t["passed"] for t in clarify),
         "clarification_accuracy": _rate(
             sum(t["passed"] for t in clarify), len(clarify)
         ),
         "clarification_trials": len(clarify),
-        "unsupported_claims": sum(bool(t.get("unsupported_claim")) for t in trials),
-        "unsupported_claim_rate": _rate(
-            sum(bool(t.get("unsupported_claim")) for t in trials), len(trials)
+        "unsupported_claims": unsupported,
+        "unsupported_claim_rate": _rate(unsupported, len(completed)),
+        "ungrounded_answers": ungrounded,
+        "ungrounded_answer_rate": _rate(ungrounded, len(completed)),
+        "answered_instead_of_declining": answered_instead,
+        "answered_instead_of_declining_rate": _rate(
+            answered_instead, len(should_decline)
         ),
+        "should_decline_trials": len(should_decline),
         "tool_calls": calls,
+        "valid_tool_calls": valid_calls,
         "tool_call_validity": _rate(valid_calls, calls),
         "latency_p50_s": _round(percentile(latencies, 50)),
         "latency_p95_s": _round(percentile(latencies, 95)),
+        "mean_latency_s": _round(
+            sum(latencies) / len(latencies) if latencies else None
+        ),
         "mean_tokens_per_trial": _round(
             sum(totals.values()) / len(usages) if usages else None, 1
         ),
@@ -85,10 +112,19 @@ def summarize_strategy(trials: list[dict]) -> dict:
             2,
         ),
         "estimated_list_price_usd": round(estimated_cost_usd(totals), 6),
+        "estimated_list_price_usd_per_1000_questions": round(
+            estimated_cost_usd(totals) / len(usages) * 1000, 4
+        )
+        if usages
+        else None,
         "failure_categories": dict(
             Counter(t["failure_category"] for t in trials if t.get("failure_category"))
         ),
     }
+
+
+def _completed(trials: list[dict]) -> list[dict]:
+    return [t for t in trials if "error_type" not in t]
 
 
 def _round(value, digits=3):
@@ -131,8 +167,9 @@ def summarize(trials: list[dict]) -> dict:
     return {
         strategy: {
             **summarize_strategy(rows),
-            "repeat_consistency": repeat_consistency(rows),
-            "pass_rate_by_repeat": per_repeat_pass_rates(rows),
+            # Provider errors carry no model outcome, so they are left out here too.
+            "repeat_consistency": repeat_consistency(_completed(rows)),
+            "pass_rate_by_repeat": per_repeat_pass_rates(_completed(rows)),
         }
         for strategy, rows in by_strategy.items()
     }
