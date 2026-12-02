@@ -23,7 +23,9 @@ from src.tools.mcp_tools import DEFAULT_DB, _connect, query_metrics
 def load_cases():
     path = ROOT / "data/analyst_questions_v1.json"
     frozen = json.loads(path.read_text(encoding="utf-8"))
-    return frozen, hashlib.sha256(path.read_bytes()).hexdigest()
+    # Hash LF-normalised bytes so Windows (autocrlf) and Linux checkouts agree.
+    digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    return frozen, digest
 
 
 def expected_records(case):
