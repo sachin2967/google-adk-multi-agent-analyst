@@ -147,9 +147,14 @@ flowchart LR
     D --> M --> E
     E --> V[ADK verifier]
     V --> R[FastAPI response]
+    Q -.->|evaluation only| S[Single ADK agent]
+    S -.->|same MCP tools| M
 ```
 
-Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+`POST /api/analyze` runs the planner → executor → verifier workflow above. The single
+agent (dashed) is built in `scripts/evaluate_live.py` with the same model and MCP tools
+and is used only by the live evaluation. Details in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Quickstart
 
@@ -243,6 +248,9 @@ loopback and add TLS, access control and gateway quotas before remote use. See
   unmeasured.
 - The server cannot answer arbitrary SQL questions by design. Extend it with a narrow,
   parameterized tool plus an independent expected-result test, never model-generated SQL.
+- The API still serves the multi-agent workflow, although the live evaluation favoured
+  the single agent. Switching the served strategy has not been done or evaluated
+  end to end.
 - No tenant isolation or per-user quotas; the API key is an operator key, not user identity.
 - Provider cancellation is best effort and cannot guarantee that billed work stops.
 
@@ -254,4 +262,4 @@ v2 has been seen.
 
 ## License
 
-MIT. Cross-project context lives in the [portfolio guide](https://github.com/sachin2967/ml-portfolio).
+[MIT](LICENSE).
