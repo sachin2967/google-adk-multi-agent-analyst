@@ -9,6 +9,15 @@ planner, an MCP-backed executor and a verifier. The executor talks over MCP stdi
 separate Python process that exposes only parameterized, read-only aggregate tools over
 a seeded SQLite fixture. The model never supplies SQL or Python.
 
+**At a glance**
+
+| | |
+| --- | --- |
+| **Problem** | Answer business questions over a commerce database with LLM agents that cannot run arbitrary SQL, and measure whether a multi-agent design actually helps |
+| **Result** | In a pre-registered evaluation on Gemini (33 questions, two full repeats), a **single agent passed 57/66** trials and the planner–executor–verifier workflow passed **50/65** scored trials while using **1.89× the tokens**: the extra agents did not pay off here |
+| **Engineering** | Google ADK `SequentialAgent`, read-only parameterized MCP tools over stdio, frozen question sets, scripted-model CI, separate scoring of answers, tool intent, refusals, provider errors, latency and tokens |
+| **Stack** | Python · Google ADK · Gemini · MCP (FastMCP) · SQLite · FastAPI · Streamlit |
+
 > **Scope.** This prototype uses a **synthetic** database. CI exercises the workflow
 > with a scripted model. A separate, pre-registered live evaluation compares a tool
 > baseline, a single agent and the multi-agent workflow on Gemini 3.5 Flash-Lite
