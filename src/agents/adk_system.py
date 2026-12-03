@@ -70,13 +70,7 @@ def _mcp_toolset() -> McpToolset:
     )
 
 
-def build_analyst_agent(model: Any | None = None) -> SequentialAgent:
-    """Construct an ADK agent whose data access goes through MCP.
-
-    Pass ``model`` for tests (for example a scripted ``BaseLlm``). Runtime model selection
-    is deliberately explicit: ``ollama_chat/<model>`` uses the local Ollama
-    OpenAI-compatible endpoint and needs no cloud credential.
-    """
+def _resolve_model(model: Any | None = None) -> Any:
     if model is None:
         configured_model = os.getenv("ANALYST_MODEL", "").strip()
         if not configured_model:
@@ -93,7 +87,28 @@ def build_analyst_agent(model: Any | None = None) -> SequentialAgent:
             )
         else:
             model = configured_model
+    return model
 
+
+def build_single_analyst(
+    model: Any | None = None, *, instruction: str, temperature=None
+):
+    """Build the bounded MCP-backed single agent shared by serving and evaluation."""
+    config = {"max_output_tokens": 2048}
+    if temperature is not None:
+        config["temperature"] = temperature
+    return LlmAgent(
+        name="single_analytics",
+        model=_resolve_model(model),
+        instruction=instruction,
+        tools=[_mcp_toolset()],
+        generate_content_config=config,
+    )
+
+
+def build_analyst_agent(model: Any | None = None) -> SequentialAgent:
+    """Build the planner, executor and verifier comparison workflow."""
+    model = _resolve_model(model)
     planner = LlmAgent(
         name="analytics_planner",
         model=model,

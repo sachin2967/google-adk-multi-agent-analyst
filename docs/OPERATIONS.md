@@ -28,7 +28,7 @@ python -m streamlit run streamlit_app/app.py --server.address 127.0.0.1 --server
 
 Set `ANALYST_MODEL` to an exact provider-supported model ID. For Ollama, run the
 model separately and set `OLLAMA_BASE_URL`. For hosted Gemini, configure
-`GOOGLE_API_KEY` server-side outside Git and verify account/credit applicability
+`GEMINI_API_KEY` server-side outside Git and verify account/credit applicability
 before a controlled call. No hosted model is selected or billed by these instructions.
 Neither the API nor the UI loads a local `.env` automatically; Docker Compose reads
 the ignored `.env`, while native execution needs environment variables.
@@ -53,9 +53,9 @@ returns 429 with `Retry-After`; timeout returns 504; provider/output failures re
 Gateways need per-user quotas before broader use; adding workers multiplies limits.
 
 Keep API keys and raw prompts out of logs and screenshots. Responses include model,
-elapsed time and available token usage; no invented monetary-cost estimate is used.
-Live answer quality, provider failure behavior and actual token spend still require
-a separately frozen and labeled evaluation.
+elapsed time and available token usage; API responses carry no monetary-cost estimate.
+The live evaluation measures answer quality, latency, tokens and list-price cost per
+question. See [LIVE_EVALUATION.md](LIVE_EVALUATION.md).
 
 ## Containers and rollback
 

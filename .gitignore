@@ -8,3 +8,5 @@ data/*.db
 .env
 .env.*
 !.env.example
+evaluation/analyst_live.json
+evaluation/analyst_dev.json

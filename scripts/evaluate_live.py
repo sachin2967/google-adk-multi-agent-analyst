@@ -12,6 +12,8 @@ from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+OFFLINE_REPORT = ROOT / "evaluation/analyst_preflight.json"
+LIVE_REPORT = ROOT / "evaluation/analyst_live.json"
 sys.path.insert(0, str(ROOT))
 
 from src.evaluation.live import ANSWER_FORMAT, score_response
@@ -21,7 +23,9 @@ from src.tools.mcp_tools import DEFAULT_DB, _connect, query_metrics
 def load_cases():
     path = ROOT / "data/analyst_questions_v1.json"
     frozen = json.loads(path.read_text(encoding="utf-8"))
-    return frozen, hashlib.sha256(path.read_bytes()).hexdigest()
+    # Hash LF-normalised bytes so Windows (autocrlf) and Linux checkouts agree.
+    digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    return frozen, digest
 
 
 def expected_records(case):
@@ -32,29 +36,26 @@ def expected_records(case):
         return [dict(row) for row in connection.execute(case["sql"]).fetchall()]
 
 
-async def live_case(question, strategy):
-    from google.adk.agents import LlmAgent
+async def live_case(question, strategy, temperature=None, model=None):
+    """Run one question; ``model`` lets offline tests inject a scripted BaseLlm."""
     from google.adk.apps import App
 
-    from src.agents.adk_system import _mcp_toolset, build_app
+    from src.agents.adk_system import build_app, build_single_analyst
     from src.agents.service import TIMEOUT_SECONDS, _run_agent
 
     if strategy == "multi":
-        app = build_app()
+        app = build_app(model=model)
         root = app.root_agent
         root.sub_agents[-1].instruction += "\n" + ANSWER_FORMAT
         final_author = "analytics_verifier"
+        if temperature is not None:
+            for agent in root.sub_agents:
+                agent.generate_content_config.temperature = temperature
     else:
-        configured = build_app()  # Resolve exactly the same provider/model as multi.
-        model = configured.root_agent.sub_agents[0].model
-        final_author = "single_analytics"
-        agent = LlmAgent(
-            name=final_author,
-            model=model,
-            instruction=ANSWER_FORMAT,
-            tools=[_mcp_toolset()],
-            generate_content_config={"max_output_tokens": 2048},
+        agent = build_single_analyst(
+            model=model, instruction=ANSWER_FORMAT, temperature=temperature
         )
+        final_author = agent.name
         app = App(name="commerce_analytics", root_agent=agent)
     async with asyncio.timeout(TIMEOUT_SECONDS):
         return await _run_agent(
@@ -69,11 +70,8 @@ async def evaluate(args):
         for case in frozen["cases"]
         if args.split == "all" or case["split"] == args.split
     ][: args.max_cases]
-    if args.live and not os.getenv("ANALYST_MODEL", "").strip():
-        raise RuntimeError(
-            "Configure ANALYST_MODEL and its provider credential before --live."
-        )
     results = []
+    next_trial_at = time.perf_counter()
     for case_index, case in enumerate(selected):
         expected = expected_records(case)
         started = time.perf_counter()
@@ -96,7 +94,10 @@ async def evaluate(args):
                 ["single", "multi"] if case_index % 2 == 0 else ["multi", "single"]
             )
             for strategy in strategies:
+                if args.min_trial_interval:
+                    await asyncio.sleep(max(0, next_trial_at - time.perf_counter()))
                 started = time.perf_counter()
+                next_trial_at = started + args.min_trial_interval
                 try:
                     result = await live_case(case["question"], strategy)
                     row = {
@@ -108,6 +109,8 @@ async def evaluate(args):
                     }
                 except Exception as exc:  # noqa: BLE001 -- record provider failure without leaking exception text
                     row = {"passed": False, "error_type": type(exc).__name__}
+                    if isinstance(code := getattr(exc, "code", None), int):
+                        row["provider_status_code"] = code
                 results.append(
                     {
                         "id": case["id"],
@@ -129,6 +132,7 @@ async def evaluate(args):
         "live_provider_executed": args.live,
         "model": os.getenv("ANALYST_MODEL", "") if args.live else None,
         "split": args.split,
+        "min_trial_interval_seconds": args.min_trial_interval,
         "case_count": len(selected),
         "results": results,
         "limitations": [
@@ -173,11 +177,36 @@ def main():
     )
     parser.add_argument("--max-cases", type=int, default=2)
     parser.add_argument(
-        "--output", type=Path, default=ROOT / "evaluation/analyst_preflight.json"
+        "--min-trial-interval",
+        type=int,
+        default=0,
+        metavar="SECONDS",
+        help="Minimum time between live trial starts, excluded from measured latency.",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Override the default report path (analyst_live.json or analyst_preflight.json).",
     )
     args = parser.parse_args()
     if not 1 <= args.max_cases <= 12:
         parser.error("--max-cases must be 1..12")
+    if args.min_trial_interval < 0:
+        parser.error("--min-trial-interval must be nonnegative")
+    if args.output is None:
+        args.output = LIVE_REPORT if args.live else OFFLINE_REPORT
+    if args.live:
+        model = os.getenv("ANALYST_MODEL", "").strip()
+        if not model:
+            parser.error("--live requires ANALYST_MODEL to be configured.")
+        uses_vertex = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").lower() == "true"
+        has_key = any(
+            os.getenv(name, "").strip() for name in ("GOOGLE_API_KEY", "GEMINI_API_KEY")
+        )
+        if model.startswith("gemini-") and not uses_vertex and not has_key:
+            parser.error("Set GEMINI_API_KEY or GOOGLE_API_KEY before running Gemini.")
+        if args.output.resolve() == OFFLINE_REPORT:
+            parser.error("Choose a separate output path for live results.")
     return asyncio.run(evaluate(args))
 
 

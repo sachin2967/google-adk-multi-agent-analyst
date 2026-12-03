@@ -9,12 +9,13 @@ planner, an MCP-backed executor and a verifier. The executor talks over MCP stdi
 separate Python process that exposes only parameterized, read-only aggregate tools over
 a seeded SQLite fixture. The model never supplies SQL or Python.
 
-> **Scope.** This is a prototype on a **synthetic** database. CI exercises the agent
-> workflow with a scripted model, so **live LLM answer quality has not been measured**.
+> **Scope.** This prototype uses a **synthetic** database. CI exercises the workflow
+> with a scripted model. A separate, pre-registered live evaluation compares a tool
+> baseline, a single agent and the multi-agent workflow on Gemini 3.5 Flash-Lite
+> ([results](#live-evaluation-results)).
 >
 > **Try it locally:** follow the [Quickstart](#quickstart) and inspect the
-> [dashboard preview](docs/images/synthetic-commerce-metrics.png). There is no hosted
-> endpoint or live-model quality result to claim at present.
+> [dashboard preview](docs/images/synthetic-commerce-metrics.png). The demo runs locally.
 
 ![Streamlit commerce metrics grouped by category on the seeded database](docs/images/synthetic-commerce-metrics.png)
 
@@ -42,7 +43,7 @@ a seeded SQLite fixture. The model never supplies SQL or Python.
 | --- | --- | --- |
 | Test suite | Ruff lint and format plus pytest | ADK graph, API validation, metric semantics, parameter rejection, read-only SQLite, MCP stdio round trip, service limits |
 | Tool regression (`scripts/run_benchmark.py`) | 4 of 4 pass | MCP aggregates match independently written SQL on the synthetic fixture |
-| Live LLM answer quality | **Not yet run live** | Provider evaluation is pending |
+| Live LLM evaluation (33 frozen questions, 2 complete repeats) | Single agent 57/66 pass, multi-agent 50/65 (+1 provider error); multi-agent used 1.9× the tokens | Answer accuracy against SQL, refusals, clarification, grounding, tool-call validity, latency, tokens and cost, with question-level 95% CIs; reproduced offline in CI ([details](docs/LIVE_EVALUATION.md)) |
 
 The 4 cases are delivered revenue by category, order counts by status, overall average
 review and order counts by state. They validate the data tools, not natural-language
@@ -55,10 +56,8 @@ The [frozen set](data/analyst_questions_v1.json) contains 12 authored
 questions about the seeded synthetic database. Supported cases use separately
 authored SQL to compute the expected result. The deterministic contract receives
 oracle tool arguments and matched SQL on **8 of 8** supported cases.
-The unsupported questions are reserved for live refusal checks.
-
-Single-agent and multi-agent answer quality, latency, and token use are
-**not yet run live**. The offline preflight measures the tool contract.
+The four unsupported questions form the refusal portion of the held-out split.
+The offline preflight measures the tool contract.
 
 ```bash
 python data/create_db.py
@@ -66,6 +65,76 @@ python scripts/evaluate_live.py --split all --max-cases 12
 ```
 
 See the [offline preflight report](evaluation/analyst_preflight.json).
+
+## Live evaluation results
+
+Gemini 3.5 Flash-Lite at temperature 0 answered 33 frozen questions: 20 answerable with
+hand-written SQL ground truth, 7 that should be refused and 6 ambiguous ones that need a
+clarifying question. Each question ran on each system in every repeat. Scoring is
+deterministic, with no LLM judge. The question set (SHA-256 `28a13ab9…41cf`) and the
+scorer were committed before the first live call.
+
+**The single agent wins.** The planner → executor → verifier workflow was not more
+accurate on any metric. It used **1.89× the tokens** (95% CI 1.67–2.14) and **1.57× the
+mean latency** (1.33–1.83).
+
+Intervals are 95% bootstrap intervals that resample *questions*, not trials, because
+the repeats of one question are not independent. Provider errors are reported on their
+own and are not counted as model failures.
+
+| Metric (complete repeats 1–2) | Tool-only baseline (oracle args) | Single agent | Planner / executor / verifier | Multi − single (95% CI) |
+| --- | ---: | ---: | ---: | ---: |
+| Answer accuracy vs SQL (answerable) | 20/20 | **36/40 = 90%** [78, 100] | 34/40 = 85% [73, 95] | −5 pts [−20, +10] |
+| Strict answer pass (correct value + all tool args match the oracle) | 20/20 | **36/40 = 90%** [78, 100] | 30/40 = 75% [58, 90] | −15 pts [−25, −5] |
+| Correct refusals (unanswerable) | n/a | 14/14 = 100% [59, 100]¹ | 14/14 = 100% [59, 100]¹ | 0 |
+| Asked to clarify (ambiguous) | n/a | 7/12 = 58% [25, 92] | 6/11 = 55% [17, 91] | −4 pts [−50, +30] |
+| Answered instead of declining (refuse + clarify) | n/a | 5/26 = 19% | 5/25 = 20% | +1 pt [−15, +21] |
+| Ungrounded numbers (value no tool returned) | 0 | **0/66** [0, 11]¹ | **0/65** [0, 11]¹ | 0 |
+| Tool-call validity | 20/20 | 45/49 = 92% | 41/45 = 91% | −1 pt [−6, +5] |
+| Overall pass (all categories) | n/a | **57/66 = 86%** [77, 95] | 50/65 = 77% [65, 89] | −9 pts [−19, −0.5] |
+| Provider errors (HTTP 503), reported separately | 0 | 0/66 | 1/66 | |
+| Latency p50 / p95 | < 0.01 s | **3.99 s / 6.84 s** | 6.33 s / 8.68 s | mean +2.5 s [+1.6, +3.4] |
+| Mean tokens per trial | 0 | **1,291** | 2,442 | ×1.89 [1.67, 2.14] |
+| Model requests per trial | 0 | 1.74 | 3.69 | |
+| List-price cost per 1,000 questions | $0 | **$0.64** | $1.43 | |
+
+¹ All or none of the questions passed, so the bootstrap interval is a single point.
+The interval shown is an exact Clopper–Pearson bound over questions (7 or 33).
+
+![Live evaluation: single agent vs multi-agent, with question-level 95% CIs](docs/images/live-evaluation-results.png)
+
+**Why the single agent wins.** On this narrow tool surface, the planner adds a step that
+can go wrong and nothing that helps:
+
+- *State names.* Both systems sometimes passed "Karnataka" instead of `KA`. The single
+  agent then declined or asked for the code (4 trials). The multi-agent workflow either
+  retried with the right code (4 trials: right number, but strict pass fails on the
+  rejected first call) or never called the tool and gave a false reason, such as "the
+  dataset contains US states only" (2 trials).
+- *Misreading answerable questions* happened only in the multi-agent workflow: grouping
+  "all statuses" by status, declining "shipped but not yet delivered", and declining
+  state `ZZ` (3 trials).
+- *Ambiguity.* Both systems guessed revenue for "Give me the total for MH" and "Compare
+  performance across months" (5 trials each). The planner's output schema has no
+  clarification field.
+
+**How sure is this?** The single agent did better on 7 questions and the multi-agent
+workflow on 1 (exact sign test p = 0.07). The overall-pass difference of −9 points has a
+bootstrap interval that only just excludes zero ([−19, −0.5]). The difference in *answer
+accuracy* (−5 points) is within noise. The clear, robust differences are cost: about
+1.9× the tokens and 1.6× the latency, with intervals well away from 1. Neither system
+reported a number that its tools had not returned, and both refused all 7 unanswerable
+requests.
+
+**Reproduce offline.** `python scripts/run_live_evaluation.py verify` re-scores all 151
+recorded trials from their raw answers and tool calls, rebuilds every metric and
+interval, and diffs the result against the committed report. CI runs it on every push,
+with no API key. Actual spend was $0 (free tier).
+
+The free-tier daily quota stopped the run after 151 of 198 trials. Repeats 1 and 2 are
+complete. The 19 trials from repeat 3 are listed separately in the report. See
+[docs/LIVE_EVALUATION.md](docs/LIVE_EVALUATION.md) for the protocol, integrity checks,
+per-category intervals and error analysis.
 
 ## Architecture
 
@@ -78,9 +147,14 @@ flowchart LR
     D --> M --> E
     E --> V[ADK verifier]
     V --> R[FastAPI response]
+    Q -.->|evaluation only| S[Single ADK agent]
+    S -.->|same MCP tools| M
 ```
 
-Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+`POST /api/analyze` runs the planner → executor → verifier workflow above. The single
+agent (dashed) is built in `scripts/evaluate_live.py` with the same model and MCP tools
+and is used only by the live evaluation. Details in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Quickstart
 
@@ -153,6 +227,8 @@ loopback and add TLS, access control and gateway quotas before remote use. See
 | `src/tools/mcp_tools.py` | MCP server and allowlisted metric tools |
 | `src/sandbox/executor.py` | Fixed dataframe operation registry (no code execution) |
 | `src/evaluation/benchmark.py` | Independent-SQL tool regression |
+| `src/evaluation/live.py`, `live_report.py` | Deterministic live scorer and report aggregation |
+| `scripts/run_live_evaluation.py` | Resumable live evaluation runner and offline report builder |
 | `api/` | FastAPI app and request boundary (auth, size limits) |
 | `streamlit_app/` | Dashboard that calls the API |
 | `data/create_db.py` | Seeded synthetic SQLite fixture (500 customers, 50 products, 1,200 orders) |
@@ -163,18 +239,27 @@ loopback and add TLS, access control and gateway quotas before remote use. See
 ## Limitations
 
 - Synthetic data; results say nothing about a real business.
-- No live-model evaluation, so answer quality, latency and cost per question are unknown.
+- The live evaluation uses a synthetic database, 33 author-written questions, one model
+  (Gemini 3.5 Flash-Lite), one provider and temperature 0, with two complete repeats.
+  Intervals on the clarify (6 questions) and refuse (7) categories are wide. The
+  ambiguity labels and the scorer were written by the same author, with no independent
+  labelling. Cost is a list-price estimate from provider-reported tokens. Latency was
+  measured on one laptop on the free tier. Concurrency and production scale are
+  unmeasured.
 - The server cannot answer arbitrary SQL questions by design. Extend it with a narrow,
   parameterized tool plus an independent expected-result test, never model-generated SQL.
+- The API defaults to the single MCP-backed agent. Set `ANALYST_STRATEGY=multi`
+  for the planner/executor/verifier workflow. The recorded comparison uses a frozen structured
+  evaluation prompt. The API uses a reader-facing response prompt.
 - No tenant isolation or per-user quotas; the API key is an operator key, not user identity.
 - Provider cancellation is best effort and cannot guarantee that billed work stops.
 
 ## Roadmap
 
-Run the frozen questions against a configured provider and compare single-agent
-and multi-agent quality, latency, and reported tokens. The question set and
-trace collection are in place.
+Complete repeat 3 after the quota resets. Then normalise state names in the tool and
+add a clarification path to the planner, and evaluate both on a new frozen set, since
+v2 has been seen.
 
 ## License
 
-MIT. Cross-project context lives in the [portfolio guide](https://github.com/sachin2967/ml-portfolio).
+[MIT](LICENSE).

@@ -1,0 +1,22 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "provider": "Gemini Developer API (free tier)",
+  "temperature": 0.0,
+  "repeats_planned": 3,
+  "systems": {
+    "oracle_tool_baseline": "Deterministic analyze_commerce call with the oracle arguments from the frozen set.",
+    "single": "One ADK LlmAgent with the same MCP toolset and the answer-format instruction.",
+    "multi": "ADK SequentialAgent planner -> MCP executor -> verifier; answer-format instruction appended to the verifier only."
+  },
+  "run_window_utc": ["2026-12-01T17:05:05Z", "2026-12-01T17:49:53Z"],
+  "pacing": "Sequential trials; next trial starts no sooner than 6.5 s per model request of the previous trial (~9 requests/min). Pacing is excluded from latency.",
+  "service_limits_unchanged": {"max_llm_calls_per_run": 8, "max_events_per_run": 128, "timeout_seconds": 60, "max_concurrent_runs_per_process": 2},
+  "latency_definition": "Wall time of one run including MCP subprocess start-up, all model calls and tool calls, measured on a Windows 11 laptop over a home connection.",
+  "provider_requests_in_batch": 412,
+  "rate_limit_retries": 0,
+  "stopped_by": "429 on quota GenerateRequestsPerDayPerProjectPerModel-FreeTier after 151 of 198 planned trials; remaining 47 trials (repeat 3) resume after the daily reset.",
+  "actual_spend_usd": 0.0,
+  "actual_spend_basis": "All calls were served under the free tier (the quota that stopped the run is the free-tier daily quota). Estimated list prices in this report show what the same tokens would cost on the paid Standard tier.",
+  "checker_validation": "No LLM judge. The deterministic checker was compared with a manual reading of 12 randomly sampled passing trials (seed 20261201) and of every failing trial in complete repeats (25 trials); the manual reading agreed with all 37 labels.",
+  "versions": {"python": "3.11.4", "google-adk": "1.39.1", "google-genai": "2.34.0", "mcp": "1.30.0"}
+}

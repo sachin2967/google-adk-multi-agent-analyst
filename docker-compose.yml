@@ -8,8 +8,10 @@ services:
       APP_ENV: ${APP_ENV:-local}
       ANALYST_API_KEY: ${ANALYST_API_KEY:-}
       ANALYST_MODEL: ${ANALYST_MODEL:-}
+      ANALYST_STRATEGY: ${ANALYST_STRATEGY:-single}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GOOGLE_GENAI_USE_VERTEXAI: ${GOOGLE_GENAI_USE_VERTEXAI:-FALSE}
     extra_hosts:
       - "host.docker.internal:host-gateway"
