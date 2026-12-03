@@ -8,6 +8,7 @@ services:
       APP_ENV: ${APP_ENV:-local}
       ANALYST_API_KEY: ${ANALYST_API_KEY:-}
       ANALYST_MODEL: ${ANALYST_MODEL:-}
+      ANALYST_STRATEGY: ${ANALYST_STRATEGY:-single}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}

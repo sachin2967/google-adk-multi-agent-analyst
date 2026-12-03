@@ -10,6 +10,7 @@ from google.adk.runners import InMemoryRunner
 from google.genai import types
 from pydantic import PrivateAttr
 
+from src.agents import adk_system
 from src.agents.adk_system import build_analyst_agent
 from src.agents.service import _run_agent
 
@@ -120,3 +121,19 @@ def test_service_collects_final_answer_and_actual_tool_arguments_offline():
         assert result["event_count"] > 0
 
     asyncio.run(exercise())
+
+
+def test_default_service_strategy_uses_one_tool_enabled_agent(monkeypatch):
+    monkeypatch.delenv("ANALYST_STRATEGY", raising=False)
+    build = adk_system.build_single_analyst
+
+    def build_with_scripted_model(*, instruction):
+        model = ScriptedModel()
+        model._calls = 1  # Start with the tool call, skipping the planner turn.
+        return build(model=model, instruction=instruction)
+
+    monkeypatch.setattr(adk_system, "build_single_analyst", build_with_scripted_model)
+    result = asyncio.run(_run_agent("Revenue by category", capture_trace=True))
+    assert result["answer"] == "MCP aggregate call completed successfully."
+    assert result["tool_calls"][0]["args"]["group_by"] == "category"
+    assert len(result["tool_responses"]) == 1

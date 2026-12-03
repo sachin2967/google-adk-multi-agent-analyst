@@ -38,10 +38,9 @@ def expected_records(case):
 
 async def live_case(question, strategy, temperature=None, model=None):
     """Run one question; ``model`` lets offline tests inject a scripted BaseLlm."""
-    from google.adk.agents import LlmAgent
     from google.adk.apps import App
 
-    from src.agents.adk_system import _mcp_toolset, build_app
+    from src.agents.adk_system import build_app, build_single_analyst
     from src.agents.service import TIMEOUT_SECONDS, _run_agent
 
     if strategy == "multi":
@@ -53,19 +52,10 @@ async def live_case(question, strategy, temperature=None, model=None):
             for agent in root.sub_agents:
                 agent.generate_content_config.temperature = temperature
     else:
-        configured = build_app(model=model)  # Same provider/model as multi.
-        resolved_model = configured.root_agent.sub_agents[0].model
-        final_author = "single_analytics"
-        config = {"max_output_tokens": 2048}
-        if temperature is not None:
-            config["temperature"] = temperature
-        agent = LlmAgent(
-            name=final_author,
-            model=resolved_model,
-            instruction=ANSWER_FORMAT,
-            tools=[_mcp_toolset()],
-            generate_content_config=config,
+        agent = build_single_analyst(
+            model=model, instruction=ANSWER_FORMAT, temperature=temperature
         )
+        final_author = agent.name
         app = App(name="commerce_analytics", root_agent=agent)
     async with asyncio.timeout(TIMEOUT_SECONDS):
         return await _run_agent(

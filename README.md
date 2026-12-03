@@ -248,9 +248,9 @@ loopback and add TLS, access control and gateway quotas before remote use. See
   unmeasured.
 - The server cannot answer arbitrary SQL questions by design. Extend it with a narrow,
   parameterized tool plus an independent expected-result test, never model-generated SQL.
-- The API still serves the multi-agent workflow, although the live evaluation favoured
-  the single agent. Switching the served strategy has not been done or evaluated
-  end to end.
+- The API defaults to the single MCP-backed agent. Set `ANALYST_STRATEGY=multi`
+  for the planner/executor/verifier workflow. The recorded comparison uses a frozen structured
+  evaluation prompt. The API uses a reader-facing response prompt.
 - No tenant isolation or per-user quotas; the API key is an operator key, not user identity.
 - Provider cancellation is best effort and cannot guarantee that billed work stops.
 
